@@ -22,7 +22,7 @@ void collectLocalizationPoses(
 
     odom_buffer[all_framesH[FRAME_START_IDX].scan.timestamp] = w_X_lh;
 
-    const Eigen::Isometry2f r_X_lh(w_X_lh);
+    const Eigen::Isometry2f r_X_lh = iso3dTo2d(zuppo._lidar_vec[HLIDAR_IDX_FOR_ODOMETRY_CALIBRATION]._r_X_l);
     const Eigen::Isometry2f r_X_lh_inv = r_X_lh.inverse();
 
     loc_history.push_back(w_X_lh.translation());

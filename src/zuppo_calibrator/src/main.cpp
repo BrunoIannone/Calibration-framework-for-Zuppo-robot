@@ -35,6 +35,7 @@
 #include "zuppo.h"
 #include "hlidar_calibrator.h"
 #include "slidar_calibrator.h"
+#include "cloud_renderer.h"
 #include <GLFW/glfw3.h>
 #include <backends/imgui_impl_glfw.h>
 #include <backends/imgui_impl_opengl3.h>
@@ -57,6 +58,7 @@ namespace
     awaiting_replay,
     replaying,
     paused,
+    awaiting_slanted_start,
     awaiting_calibration_choice
   };
   enum class CalibrationChoice
@@ -99,35 +101,15 @@ namespace
   CalibrationParameters pending_parameters;
   size_t available_horizontal_frames = 0;
   size_t available_slanted_frames = 0;
-  std::vector<Eigen::Vector3f> displayed_walls;
-  std::vector<Eigen::Vector3f> displayed_floor;
+  CloudRenderer cloud_renderer;
+  std::string cloud_error;
 
   struct CloudView
   {
-    struct Projection
-    {
-      float cosine_yaw;
-      float sine_yaw;
-      float cosine_pitch;
-      float sine_pitch;
-
-      ImVec2 project(const Eigen::Vector3f &point) const
-      {
-        const float x = point.x() * cosine_yaw - point.y() * sine_yaw;
-        const float depth = point.x() * sine_yaw + point.y() * cosine_yaw;
-        return ImVec2(x, point.z() * cosine_pitch - depth * sine_pitch);
-      }
-    };
-
     float yaw = 0.7f;
     float pitch = 0.5f;
     float zoom = 1.0f;
     ImVec2 pan = ImVec2(0, 0);
-
-    Projection projection() const
-    {
-      return {std::cos(yaw), std::sin(yaw), std::cos(pitch), std::sin(pitch)};
-    }
 
     void rotate(const ImVec2 &delta)
     {
@@ -186,8 +168,8 @@ namespace
     displayed_localized.clear();
     displayed_calibrated.clear();
     displayed_cost.clear();
-    displayed_walls.clear();
-    displayed_floor.clear();
+    cloud_renderer.clear();
+    cloud_error.clear();
     test_available = false;
     test_replay_active = false;
     test_plot_needs_fit = false;
@@ -267,13 +249,16 @@ namespace
   {
     std::string map_path;
     std::string data_path;
+    std::optional<SavedCalibration> saved_parameters;
+    bool start_slanted = false;
     float resolution = 0.02f;
     bool plotting = true;
   };
 
   struct FileBrowserState
   {
-    bool select_map = false;
+    enum class Target { map, log, parameters };
+    Target target = Target::map;
     std::filesystem::path current_directory;
     std::array<char, 4096> directory_input{};
     std::string error;
@@ -459,8 +444,9 @@ namespace
     if (!ImGui::BeginPopupModal("Seleziona file", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
       return selected_file;
 
-    ImGui::TextUnformatted(browser.select_map ? "Seleziona l'immagine della mappa"
-                                               : "Seleziona il log del dataset");
+    ImGui::TextUnformatted(browser.target == FileBrowserState::Target::map ? "Seleziona l'immagine della mappa"
+                           : browser.target == FileBrowserState::Target::log ? "Seleziona il log del dataset"
+                                                                            : "Seleziona i parametri salvati");
     ImGui::SetNextItemWidth(480);
     if (ImGui::InputText("Cartella", browser.directory_input.data(), browser.directory_input.size(),
                          ImGuiInputTextFlags_EnterReturnsTrue))
@@ -500,7 +486,7 @@ namespace
       if (entry.is_directory(entry_error) && !entry_error)
         directories.push_back(entry.path());
       else if (entry.is_regular_file(entry_error) && !entry_error &&
-               (!browser.select_map || isSupportedMapImage(entry.path())))
+               (browser.target != FileBrowserState::Target::map || isSupportedMapImage(entry.path())))
         files.push_back(entry.path());
       iterator.increment(iteration_error);
     }
@@ -538,7 +524,7 @@ namespace
       ImGui::PopID();
     }
     if (directories.empty() && files.empty())
-      ImGui::TextDisabled(browser.select_map ? "Nessuna immagine supportata in questa cartella."
+      ImGui::TextDisabled(browser.target == FileBrowserState::Target::map ? "Nessuna immagine supportata in questa cartella."
                                               : "Nessun file in questa cartella.");
     ImGui::EndChild();
 
@@ -561,6 +547,7 @@ namespace
 
     std::array<char, 4096> map_path{};
     std::array<char, 4096> data_path{};
+    std::array<char, 4096> parameters_path{};
     std::copy_n(config.map_path.c_str(), std::min(config.map_path.size(), map_path.size() - 1), map_path.data());
     std::copy_n(config.data_path.c_str(), std::min(config.data_path.size(), data_path.size() - 1), data_path.data());
     bool started = false;
@@ -588,7 +575,7 @@ namespace
       ImGui::InputText("Immagine mappa", map_path.data(), map_path.size());
       if (ImGui::Button("Sfoglia mappa..."))
       {
-        browser.select_map = true;
+        browser.target = FileBrowserState::Target::map;
         browser.current_directory = std::filesystem::path(map_path.data()).parent_path();
         if (browser.current_directory.empty())
           browser.current_directory = std::filesystem::current_path();
@@ -600,7 +587,7 @@ namespace
       ImGui::InputText("Log del dataset", data_path.data(), data_path.size());
       if (ImGui::Button("Sfoglia log..."))
       {
-        browser.select_map = false;
+        browser.target = FileBrowserState::Target::log;
         browser.current_directory = std::filesystem::path(data_path.data()).parent_path();
         if (browser.current_directory.empty())
           browser.current_directory = std::filesystem::current_path();
@@ -608,6 +595,24 @@ namespace
         browser.error.clear();
         open_browser_requested = true;
       }
+      ImGui::SetNextItemWidth(-1);
+      ImGui::InputText("Parametri salvati (facoltativo)", parameters_path.data(), parameters_path.size());
+      if (ImGui::Button("Sfoglia parametri..."))
+      {
+        browser.target = FileBrowserState::Target::parameters;
+        browser.current_directory = std::filesystem::path(parameters_path.data()).parent_path();
+        if (browser.current_directory.empty())
+          browser.current_directory = std::filesystem::current_path();
+        setDirectoryInput(browser);
+        browser.error.clear();
+        open_browser_requested = true;
+      }
+      ImGui::TextDisabled("Vuoto: usa i parametri iniziali del log.");
+      if (ImGui::RadioButton("Parti dal LiDAR orizzontale", !config.start_slanted))
+        config.start_slanted = false;
+      ImGui::SameLine();
+      if (ImGui::RadioButton("Parti dal LiDAR inclinato", config.start_slanted))
+        config.start_slanted = true;
       ImGui::InputFloat("Risoluzione mappa (m/pixel)", &config.resolution, 0.001f, 0.01f, "%.4f");
       ImGui::Checkbox("Mostra visualizzazioni durante la calibrazione", &config.plotting);
       ImGui::Spacing();
@@ -635,9 +640,21 @@ namespace
           validation_message = "La risoluzione deve essere un numero positivo.";
         else
         {
-          config.map_path = map_path.data();
-          config.data_path = data_path.data();
-          started = true;
+          try
+          {
+            std::optional<SavedCalibration> saved;
+            if (parameters_path[0] != '\0')
+              saved = loadSavedCalibration(parameters_path.data());
+            config.map_path = map_path.data();
+            config.data_path = data_path.data();
+            config.saved_parameters = std::move(saved);
+            validation_message.clear();
+            started = true;
+          }
+          catch (const std::runtime_error &error)
+          {
+            validation_message = error.what();
+          }
         }
       }
       ImGui::SameLine();
@@ -650,7 +667,8 @@ namespace
       const auto selected_file = renderFileBrowser(browser);
       if (selected_file)
       {
-        auto &target = browser.select_map ? map_path : data_path;
+        auto &target = browser.target == FileBrowserState::Target::map ? map_path
+                       : browser.target == FileBrowserState::Target::log ? data_path : parameters_path;
         target.fill('\0');
         const auto selected_path = selected_file->string();
         std::copy_n(selected_path.c_str(), std::min(selected_path.size(), target.size() - 1),
@@ -715,6 +733,14 @@ void renderMainUiFrame()
                        "%s", test_replay_active
                                  ? (paused ? "Replay di prova in pausa." : "Replay di prova in corso.")
                                  : (paused ? "Calibrazione in pausa." : "Calibrazione in corso."));
+  }
+  else if (ui_phase == UiPhase::awaiting_slanted_start)
+  {
+    if (coloredButton("Avvia calibrazione inclinata", ButtonColor::green))
+      ui_phase = UiPhase::replaying;
+    ImGui::SameLine();
+    ImGui::TextWrapped("Anteprime pre-calibrazione pronte: consulta Pavimento e pareti e Nuvola 3D prima di avviare.");
+    ImGui::TextDisabled("Gli iperparametri modificati ora si applicano alla prossima calibrazione, non a questa.");
   }
   else if (ui_phase == UiPhase::awaiting_calibration_choice)
   {
@@ -1010,45 +1036,36 @@ void renderMainUiFrame()
       draw_list->AddRectFilled(area_min, ImVec2(area_min.x + area_size.x, area_min.y + area_size.y),
                                IM_COL32(20, 23, 28, 255));
       draw_list->PushClipRect(area_min, ImVec2(area_min.x + area_size.x, area_min.y + area_size.y), true);
-      if (displayed_walls.empty() && displayed_floor.empty())
+      if (!cloud_error.empty())
+      {
+        draw_list->AddText(ImVec2(area_min.x + 16, area_min.y + 16),
+                           IM_COL32(255, 100, 90, 255), cloud_error.c_str());
+      }
+      else if (cloud_renderer.empty())
       {
         draw_list->AddText(ImVec2(area_min.x + 16, area_min.y + 16),
                            IM_COL32(190, 190, 190, 255), "La nuvola 3D apparira' qui.");
       }
       else
       {
-        const auto projection = cloud_view.projection();
-        const size_t floor_stride = std::max<size_t>(1, (displayed_floor.size() + 120000 - 1) / 120000);
-        const size_t wall_stride = std::max<size_t>(1, (displayed_walls.size() + 120000 - 1) / 120000);
-        Eigen::Vector3f minimum = !displayed_floor.empty() ? displayed_floor.front() : displayed_walls.front();
-        Eigen::Vector3f maximum = minimum;
-        const auto bounds = [&](const std::vector<Eigen::Vector3f> &points, size_t stride)
+        try
         {
-          for (size_t i = 0; i < points.size(); i += stride)
-          {
-            minimum = minimum.cwiseMin(points[i]);
-            maximum = maximum.cwiseMax(points[i]);
-          }
-        };
-        bounds(displayed_floor, floor_stride);
-        bounds(displayed_walls, wall_stride);
-        const Eigen::Vector3f center = (minimum + maximum) * 0.5f;
-        const float diameter = std::max((maximum - minimum).norm(), 1e-4f);
-        const float scale = std::max(0.0f, std::min(area_size.x - 24.0f, area_size.y - 24.0f)) /
-                            diameter * cloud_view.zoom;
-        const auto draw_points = [&](const std::vector<Eigen::Vector3f> &points, ImU32 color)
+          const int width = std::max(1, static_cast<int>(std::ceil(area_size.x * io.DisplayFramebufferScale.x)));
+          const int height = std::max(1, static_cast<int>(std::ceil(area_size.y * io.DisplayFramebufferScale.y)));
+          const auto texture = cloud_renderer.render(width, height, area_size.x, area_size.y,
+                                                      cloud_view.yaw, cloud_view.pitch, cloud_view.zoom,
+                                                      cloud_view.pan.x, cloud_view.pan.y);
+          draw_list->AddImage(static_cast<ImTextureID>(texture), area_min,
+                              ImVec2(area_min.x + area_size.x, area_min.y + area_size.y),
+                              ImVec2(0, 1), ImVec2(1, 0));
+        }
+        catch (const std::runtime_error &error)
         {
-          const size_t stride = std::max<size_t>(1, (points.size() + 120000 - 1) / 120000);
-          for (size_t i = 0; i < points.size(); i += stride)
-          {
-            const ImVec2 projected = projection.project(points[i] - center);
-            const ImVec2 screen(area_min.x + area_size.x * 0.5f + cloud_view.pan.x + projected.x * scale,
-                                area_min.y + area_size.y * 0.5f + cloud_view.pan.y - projected.y * scale);
-            draw_list->AddCircleFilled(screen, 1.5f, color);
-          }
-        };
-        draw_points(displayed_floor, IM_COL32(50, 130, 255, 220));
-        draw_points(displayed_walls, IM_COL32(255, 65, 50, 220));
+          cloud_error = std::string("Errore vista 3D: ") + error.what();
+          std::cerr << cloud_error << std::endl;
+          draw_list->AddText(ImVec2(area_min.x + 16, area_min.y + 16),
+                             IM_COL32(255, 100, 90, 255), cloud_error.c_str());
+        }
         draw_list->AddText(ImVec2(area_min.x + 12, area_min.y + 12),
                            IM_COL32(220, 220, 220, 255), "Pavimento: blu  Pareti: rosso");
       }
@@ -1090,8 +1107,18 @@ void updateMainUiCanvas(const std::string &name, const cv::Mat &canvas)
 void updateMainUiPointCloud(const std::vector<Eigen::Vector3f> &walls,
                             const std::vector<Eigen::Vector3f> &floor)
 {
-  displayed_walls = walls;
-  displayed_floor = floor;
+  cloud_error.clear();
+  cloud_renderer.clear();
+  glfwMakeContextCurrent(main_window);
+  try
+  {
+    cloud_renderer.upload(walls, floor);
+  }
+  catch (const std::runtime_error &error)
+  {
+    cloud_error = std::string("Errore vista 3D: ") + error.what();
+    std::cerr << cloud_error << std::endl;
+  }
   requested_tab = 2;
   renderMainUiFrame();
 }
@@ -1127,6 +1154,18 @@ void waitForReplayStart()
   }
 }
 
+void waitForSlantedStart()
+{
+  ui_phase = UiPhase::awaiting_slanted_start;
+  while (ui_phase == UiPhase::awaiting_slanted_start)
+  {
+    renderMainUiFrame();
+    if (glfwWindowShouldClose(main_window))
+      throw UiClosed{};
+    std::this_thread::sleep_for(std::chrono::milliseconds(8));
+  }
+}
+
 void waitForRestartFromLog()
 {
   restarting_from_log = true;
@@ -1149,7 +1188,7 @@ void replayCheckpoint()
   if (now - last_render >= std::chrono::milliseconds(16))
   {
     renderMainUiFrame();
-    last_render = now;
+    last_render = std::chrono::steady_clock::now();
   }
   if (glfwWindowShouldClose(main_window))
     throw UiClosed{};
@@ -1260,6 +1299,7 @@ void shutdownMainUi()
   if (!main_ui_ready)
     return;
   glfwMakeContextCurrent(main_window);
+  cloud_renderer.shutdown();
   for (const auto &[name, texture] : canvas_textures)
   {
     (void)name;
@@ -1367,6 +1407,9 @@ int runCalibration(int argc, char **argv)
   active_parameters = initial_parameters;
 
   Zuppo zuppo(all_T.size(), assembler.getUnicycleConfig(), all_T);
+  if (config.saved_parameters)
+    applySavedCalibration(*config.saved_parameters, zuppo);
+  bool start_slanted_directly = config.start_slanted;
 
   while (true)
   {
@@ -1382,7 +1425,13 @@ int runCalibration(int argc, char **argv)
     auto all_framesH = all_frames[lidar_idx];
     Eigen::Isometry2f start = Eigen::Isometry2f::Identity();
     start.linear() = zuppo._lidar_vec[lidar_idx]._r_X_l.linear().topLeftCorner<2, 2>();
-    bool restart = true;
+    bool restart = !start_slanted_directly;
+    if (start_slanted_directly)
+    {
+      HLidarCalibrator lidarc(zuppo, lidar_idx, CALIBRATION_MAX_ERROR, CALIBRATION_KERNEL_THRESHOLD, CALIBRATION_DAMPING);
+      all_framesH = assembleDeskewedHFrames(assembler.getLogData(), lidar_idx, lidarc, zuppo);
+      start_slanted_directly = false;
+    }
 
     while (restart) // Horizontal calibration
     {
@@ -1474,13 +1523,11 @@ int runCalibration(int argc, char **argv)
       else if (choice == CalibrationChoice::reset_robot)
       {
         zuppo = Zuppo(all_T.size(), assembler.getUnicycleConfig(), all_T);
+        start.linear() = zuppo._lidar_vec[lidar_idx]._r_X_l.linear().topLeftCorner<2, 2>();
         clearCalibrationViews();
         waitForRestartFromLog();
       }
     }
-
-    Canvas wallfloor_canvas;
-    colored_bg.copyTo(wallfloor_canvas);
 
     // zuppo._lidar_vec[SLIDAR_IDX_FOR_CALIBRATION]._r_X_l.linear() = Eigen::AngleAxisf(M_PI / 180.f * 60.f, Eigen::Vector3f::UnitY()).matrix() *
     //                                                                Eigen::AngleAxisf(-M_PI / 2.f, Eigen::Vector3f::UnitZ()).matrix();
@@ -1494,6 +1541,7 @@ int runCalibration(int argc, char **argv)
 
     beginReplay();
     restart = true;
+    bool first_slanted_run = true;
 
     while (restart)
     {
@@ -1510,10 +1558,16 @@ int runCalibration(int argc, char **argv)
 
       auto calibration_vector = collectSCalibrationSteps(deskewed_sframes, voxel3d, colored_bg, zuppo, odom_buffer);
 
-      if (plotting)
+      if (plotting || first_slanted_run)
       {
-        plotFloorAndWall2D(wallfloor_canvas, calibration_vector, slidarc._r_X_l, gmap);
+        plotFloorAndWall2D(colored_bg.clone(), calibration_vector, slidarc._r_X_l, gmap);
         plotFloorAndWall3D(calibration_vector, slidarc._r_X_l, gmap);
+      }
+
+      if (first_slanted_run)
+      {
+        waitForSlantedStart();
+        first_slanted_run = false;
       }
 
       std::cout << YELLOW << "\nCalibration started!" << std::endl;
@@ -1526,7 +1580,7 @@ int runCalibration(int argc, char **argv)
 
       if (plotting)
       {
-        plotFloorAndWall2D(wallfloor_canvas, calibration_vector, slidarc._r_X_l, gmap);
+        plotFloorAndWall2D(colored_bg.clone(), calibration_vector, slidarc._r_X_l, gmap);
         plotFloorAndWall3D(calibration_vector, slidarc._r_X_l, gmap);
       }
 
@@ -1563,5 +1617,11 @@ int main(int argc, char **argv)
   {
     shutdownMainUi();
     return 0;
+  }
+  catch (const std::exception &error)
+  {
+    std::cerr << "Errore durante la calibrazione: " << error.what() << '\n';
+    shutdownMainUi();
+    return 1;
   }
 }

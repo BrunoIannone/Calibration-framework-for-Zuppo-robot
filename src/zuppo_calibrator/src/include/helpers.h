@@ -95,6 +95,15 @@ inline bool askYesNo(const std::string &prompt)
  */
 bool saveCalibrationToLogFormat(const std::string &filename, const Zuppo &zuppo);
 
+struct SavedCalibration
+{
+    float kl, kr, wb;
+    std::vector<Eigen::Isometry3f> lidar_poses;
+};
+
+SavedCalibration loadSavedCalibration(const std::string &filename);
+void applySavedCalibration(const SavedCalibration &saved, Zuppo &zuppo);
+
 inline void askAndSave(Zuppo &zuppo, const std::string &prompt_msg)
 {
     if (askYesNo(prompt_msg))

@@ -328,7 +328,7 @@ target_precompile_headers(calibrator PRIVATE
 # ============================================================
 
 add_executable(zuppo_calibrator
-     src/main.cpp  src/display_utils.cpp  src/hpipeline.cpp  src/spipeline.cpp
+     src/main.cpp  src/cloud_renderer.cpp  src/display_utils.cpp  src/hpipeline.cpp  src/spipeline.cpp
 )
 
 target_include_directories(zuppo_calibrator
@@ -366,3 +366,27 @@ target_precompile_headers(zuppo_calibrator PRIVATE
     <Eigen/Dense>
     <opencv2/opencv.hpp>
 )
+
+option(ZUPPO_BUILD_GPU_TESTS "Build the offscreen OpenGL cloud renderer test" OFF)
+option(ZUPPO_BUILD_TESTS "Build calibration regression tests" OFF)
+if(ZUPPO_BUILD_TESTS)
+    enable_testing()
+    add_executable(saved_calibration_test tests/saved_calibration_test.cpp)
+    target_link_libraries(saved_calibration_test PRIVATE helpers Eigen3::Eigen unordered_dense::unordered_dense)
+    target_include_directories(saved_calibration_test PRIVATE ${OpenCV_INCLUDE_DIRS})
+    target_compile_options(saved_calibration_test PRIVATE ${PROJECT_WARNING_OPTIONS})
+    add_test(NAME saved_calibration_test COMMAND saved_calibration_test)
+endif()
+if(ZUPPO_BUILD_GPU_TESTS)
+    find_path(EGL_INCLUDE_DIR EGL/egl.h)
+    find_library(EGL_LIBRARY EGL)
+    if(NOT EGL_INCLUDE_DIR OR NOT EGL_LIBRARY)
+        message(FATAL_ERROR "EGL headers and library are required for cloud_renderer_test")
+    endif()
+    enable_testing()
+    add_executable(cloud_renderer_test tests/cloud_renderer_test.cpp src/cloud_renderer.cpp)
+    target_include_directories(cloud_renderer_test PRIVATE src/include ${EGL_INCLUDE_DIR})
+    target_link_libraries(cloud_renderer_test PRIVATE Eigen3::Eigen OpenGL::GL ${EGL_LIBRARY})
+    target_compile_options(cloud_renderer_test PRIVATE ${PROJECT_WARNING_OPTIONS})
+    add_test(NAME cloud_renderer_test COMMAND cloud_renderer_test)
+endif()
