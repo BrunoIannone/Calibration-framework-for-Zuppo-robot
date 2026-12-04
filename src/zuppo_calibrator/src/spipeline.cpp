@@ -1,5 +1,6 @@
 #include "spipeline.h"
 #include "packet_assembler.h"
+#include "calibration_ui.h"
 
 void collectLocalizationPoses(
     const std::vector<Frame> &all_framesH,
@@ -33,6 +34,7 @@ void collectLocalizationPoses(
 
     for (size_t i = 1 + FRAME_START_IDX; i < all_framesH.size(); ++i)
     {
+        replayCheckpoint();
         printProgressStats(i, all_framesH.size(), start_time, is_timer_running);
 
         const auto &curr_frame = all_framesH[i];
@@ -96,6 +98,7 @@ std::vector<SCalibrationStep> collectSCalibrationSteps(
 
     for (size_t i = 1 + FRAME_START_IDX; i < all_framesS.size(); ++i)
     {
+        replayCheckpoint();
         printProgressStats(i, all_framesS.size(), start_time, is_timer_running);
 
         const auto &curr_frame = all_framesS[i];
@@ -138,6 +141,8 @@ std::vector<Scan3D> assembleDeskewedSScans(
 
     for (size_t i = 0; i < pkts.size(); ++i)
     {
+        if (i % 256 == 0)
+            replayCheckpoint();
         if (i % 5000 == 0 || i == pkts.size() - 1)
         {
             std::cout << "Processing packet " << i + 1 << " / " << pkts.size() << "\r" << std::flush;

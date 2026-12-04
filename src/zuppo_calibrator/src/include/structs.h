@@ -191,8 +191,8 @@ struct Chunk
     _acc_rotation += std::abs(dl.z());
     _total_ticks += ticks;
 
-    const bool chunkComplete = (_acc_translation > kTranslationThreshold) ||
-                               (_acc_rotation > kRotationThreshold);
+    const bool chunkComplete = (_acc_translation > CHUNK_TRANSLATION) ||
+                               (_acc_rotation > CHUNK_ROTATION);
 
     if (chunkComplete)
     {
@@ -257,8 +257,6 @@ struct Chunk
     _hasFirstPose = false;
   }
 
-  static constexpr float kTranslationThreshold = 0.20f;  ///< Translation distance limit to create a chunk (meters)
-  static constexpr float kRotationThreshold = 0.174533f; ///< Rotation angle limit to create a chunk (radians, ~10 deg)
   static constexpr float kTimeScale = 1.0f / 1000000.0f; ///< Conversion factor from microseconds to seconds
 
   bool _hasFirstPose = false;

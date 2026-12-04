@@ -16,19 +16,24 @@ HLidarCalibrator::HLidarCalibrator(
 {
 }
 
-std::vector<float> HLidarCalibrator::calibrate(const std::vector<HCalibrationStep> &steps, const size_t max_iterations)
+std::vector<float> HLidarCalibrator::calibrate(const std::vector<HCalibrationStep> &steps, const size_t max_iterations,
+                                              const std::function<void()> &checkpoint)
 {
   std::vector<float> chi_history;
   chi_history.reserve(max_iterations);
 
   for (size_t iter = 0; iter < max_iterations; ++iter)
   {
+    if (checkpoint)
+      checkpoint();
     reset();
 
     StateVector x = getState();
 
     for (const auto &step : steps)
     {
+      if (checkpoint)
+        checkpoint();
       addMeasurement(x, step);
     }
 

@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 
 #include "geometry_helpers.h"
 #include "calibrator.h"
@@ -27,9 +28,11 @@ public:
    *
    * @param steps Vector of calibration steps
    * @param max_iterations Maximum allowed optimization iterations.
+   * @param checkpoint Optional callback during optimization; exceptions propagate to the caller.
    * @return std::vector<float> Vector containing convergence metrics or chi-squared error history.
    */
-  std::vector<float> calibrate(const std::vector<HCalibrationStep> &steps, const size_t max_iterations);
+  std::vector<float> calibrate(const std::vector<HCalibrationStep> &steps, const size_t max_iterations,
+                               const std::function<void()> &checkpoint = {});
 
   /**
    * @brief Assembles the current 6D state vector from odometry parameters and LiDAR pose.

@@ -207,7 +207,21 @@ make -j $(nproc)
 
 ### Step 4 — Run the calibrator
 
-`zuppo_calibrator` takes the following arguments:
+Run without arguments to open the graphical configuration window. It starts with the Hall map and dataset selected; use the browse buttons or edit the paths directly, then adjust map resolution and visualizations before starting:
+
+```bash
+./zuppo_calibrator
+```
+
+Maps and trajectory/cost plots are shown side by side in the same tab; drag the vertical divider to resize the panels and the horizontal divider to resize the trajectory and cost plots. After loading the map, select **Avvia replay** to start processing the log. Processing continues automatically through the current calibration, while **Pausa** and **Riprendi** let you pause and resume. Plots and point-cloud previews update without stopping the run. The 3D point cloud has its own tab in the same window. After horizontal calibration, **Prova** re-deskews the log with the calibrated parameters and replays both odometry and localization. When the replay finishes, **Prova parametri** compares them with the localization from before calibration; the original calibration plots remain unchanged. Pan the comparison by dragging, zoom with the mouse wheel, and double-click to fit the data. The replay can also be paused. **Prova** can be run once per horizontal calibration; repeating calibration enables it again. After each calibration, use the GUI controls to repeat with the current parameters, save them, switch to slanted-LiDAR calibration, or finish. Saving writes `../calibrated_log_params.txt`, relative to the process working directory. The previous command-line invocation remains available:
+
+Use **Espandi** on the map, trajectory or cost panel to fill the visualization area. Select **Ripristina** on the expanded panel to return to the resizable split view.
+
+In the **Nuvola 3D** tab, the cloud uses world X/Y for the map plane and Z for height. Drag with the left mouse button to orbit around the cloud (horizontally around its vertical axis, vertically to change the viewing elevation), drag with the right button to pan, and use the mouse wheel to zoom around the pointer. **Ripristina vista 3D** restores the initial view. This is an orthographic projection of the point cloud, not a Polyscope viewer.
+
+The **Iperparametri** tab contains the adjustable motion, localization, voxelization and calibration settings. Changes are staged and applied at the next calibration or test replay, not midway through a run; invalid settings are reported and prevent starting the next operation. **Ripristina iperparametri predefiniti** restores the original settings for the next operation. After a calibration, **Ricomincia dal log** restores the robot's initial odometry and LiDAR poses from the loaded log and opens the hyperparameter tab; adjust settings as needed and press **Avvia replay** to start horizontal calibration again. It does not reset those settings or delete saved files. Structural constants such as packet format and sensor indices are not editable.
+
+After horizontal calibration, the trajectory comparison and cost are displayed together without an additional confirmation: blue is pre-calibration odometry, orange is localization, and green is post-calibration odometry. The exported `trajectories.svg` uses the same colors and labels. The command-line invocation remains available:
 
 ```text
 ./zuppo_calibrator <path_to_image: str> <resolution: float> <path_to_data:str> <plot:bool>

@@ -91,8 +91,9 @@ inline bool askYesNo(const std::string &prompt)
  * @brief Save calibration results to a text log file
  * @param filename Target file path
  * @param zuppo Reference to Zuppo object containing parameters
+ * @return True when the complete file was written successfully
  */
-void saveCalibrationToLogFormat(const std::string &filename, const Zuppo &zuppo);
+bool saveCalibrationToLogFormat(const std::string &filename, const Zuppo &zuppo);
 
 inline void askAndSave(Zuppo &zuppo, const std::string &prompt_msg)
 {

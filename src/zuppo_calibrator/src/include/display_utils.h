@@ -14,6 +14,12 @@
 using Canvas = cv::Mat;
 
 /**
+ * @brief Convert an OpenCV canvas to an opaque RGBA image for display.
+ * @return False if the number of channels is not supported.
+ */
+bool canvasToDisplayRgba(const Canvas &canvas, Canvas &rgba);
+
+/**
  * @brief Converts Grid_ object into an OpenCV Mat (Canvas).
  * * @tparam T The pixel/cell type of the source grid.
  * @param src The source Grid_ object.
@@ -62,17 +68,17 @@ Canvas grid2cv(const Grid_<T> &src, bool normalize)
 }
 
 /**
- * @brief Shows a canvas using OpenCV.
+ * @brief Displays a canvas in the calibrator's main window.
  * @param canvas Canvas to show.
- * @param window_name The name of the window to display.
- * @param timeout_ms Timeout in milliseconds. If negative, waits indefinitely until a key is pressed.
- * @return Key pressed.
+ * @param window_name The name of the image tab.
+ * @param timeout_ms Retained for compatibility; the embedded view is non-blocking.
+ * @return Always zero; input is handled by the main GUI.
  */
 int showCanvas(Canvas &canvas, const std::string &window_name, int timeout_ms);
 
 /**
  * @brief Render map canvas with robot pose and point cloud
- * @param window_name Title of the OpenCV display window
+ * @param window_name Title of the embedded image tab
  * @param canvas Target image canvas to draw on
  * @param gmap Grid map
  * @param pose Current 2D robot pose transformation in the world

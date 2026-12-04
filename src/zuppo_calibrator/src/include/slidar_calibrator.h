@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 
 #include "geometry_helpers.h"
 #include "zuppo.h"
@@ -44,9 +45,11 @@ public:
      * @brief Runs the iterative Gauss-Newton optimization
      * @param steps Vector of calibration steps
      * @param max_iterations Maximum allowed optimization iterations.
+     * @param checkpoint Optional callback during optimization; exceptions propagate to the caller.
      * @return std::vector<float> Vector containing convergence metrics or chi-squared error history.
      */
-    std::vector<float> calibrate(const std::vector<SCalibrationStep> &steps, const size_t max_iterations);
+    std::vector<float> calibrate(const std::vector<SCalibrationStep> &steps, const size_t max_iterations,
+                                 const std::function<void()> &checkpoint = {});
 
     /**
      *@brief Updates the pose estimate after Gauss-Newton optimization

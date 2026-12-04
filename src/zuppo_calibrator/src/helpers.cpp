@@ -5,13 +5,13 @@
 #include <stdexcept>
 #include <yaml-cpp/yaml.h>
 
-void saveCalibrationToLogFormat(const std::string &filename, const Zuppo &zuppo)
+bool saveCalibrationToLogFormat(const std::string &filename, const Zuppo &zuppo)
 {
     std::ofstream out(filename);
     if (!out)
     {
         std::cerr << "Error: Could not open " << filename << " for writing calibration log.\n";
-        return;
+        return false;
     }
 
     out << std::defaultfloat
@@ -47,7 +47,14 @@ void saveCalibrationToLogFormat(const std::string &filename, const Zuppo &zuppo)
             << "qz:" << q.z() << " "
             << "qw:" << q.w() << "\n";
     }
+    out.close();
+    if (!out)
+    {
+        std::cerr << "Error: Could not write calibration log to " << filename << ".\n";
+        return false;
+    }
     std::cout << GREEN << "Calibration successfully saved: " << RESET << filename << std::endl;
+    return true;
 }
 
 Eigen::Vector2f parseOriginFromYaml(const std::string &input_path)

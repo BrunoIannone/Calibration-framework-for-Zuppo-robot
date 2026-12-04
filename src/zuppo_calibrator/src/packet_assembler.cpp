@@ -4,8 +4,10 @@
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
-PacketAssembler::PacketAssembler(const std::string &path)
+PacketAssembler::PacketAssembler(const std::string &path, std::function<void()> checkpoint)
+    : _checkpoint(std::move(checkpoint))
 {
     _path = path;
     assemble();
@@ -86,8 +88,11 @@ LogData PacketAssembler::parseLog()
     }
 
     std::string line;
+    size_t lines_read = 0;
     while (std::getline(f, line))
     {
+        if (_checkpoint && ++lines_read % 256 == 0)
+            _checkpoint();
         if (line.empty())
             continue;
         std::istringstream ss(line);
@@ -142,6 +147,8 @@ LogData PacketAssembler::parseLog()
 
                 if (!std::getline(f, line))
                     throw std::runtime_error("Servo Log terminated unexpectedly");
+                if (_checkpoint && ++lines_read % 256 == 0)
+                    _checkpoint();
 
                 ss = std::istringstream(line);
                 ss >> tag;
@@ -167,6 +174,8 @@ LogData PacketAssembler::parseLog()
 
                 if (!std::getline(f, line))
                     break; // EOF is OK
+                if (_checkpoint && ++lines_read % 256 == 0)
+                    _checkpoint();
 
                 ss = std::istringstream(line);
                 ss >> tag;
@@ -248,6 +257,8 @@ std::vector<Scan> PacketAssembler::assembleScans(const std::vector<LidarPacket> 
     int packet_count = 0;
     for (size_t i = 0; i < pkts.size(); ++i)
     {
+        if (_checkpoint && i % 256 == 0)
+            _checkpoint();
         const auto &pkt = pkts[i];
         if (pkt.idx != lidar_idx)
             continue;
@@ -301,8 +312,11 @@ std::vector<Frame> PacketAssembler::assembleFrames(const LogData &data, const ui
     const auto scans = PacketAssembler::assembleScans(data.lidar, lidar_idx);
     std::vector<Frame> frames;
     frames.reserve(scans.size());
+    size_t scan_index = 0;
     for (auto &scan : scans)
     {
+        if (_checkpoint && scan_index++ % 256 == 0)
+            _checkpoint();
         Frame f;
         f.scan = std::move(scan);
         // f.odom = nearestOdom(data.odom, f.scan.timestamp);

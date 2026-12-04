@@ -2,6 +2,7 @@
 
 #include <string>
 #include <vector>
+#include <functional>
 #include <Eigen/Core>
 #include <Eigen/Geometry>
 
@@ -16,8 +17,9 @@ public:
     /**
      * @brief Construct a new Packet Assembler and automatically triggers processing.
      * @param path Path to the log data file.
+     * @param checkpoint Optional callback during processing; exceptions propagate to the caller.
      */
-    PacketAssembler(const std::string &path);
+    PacketAssembler(const std::string &path, std::function<void()> checkpoint = {});
     PacketAssembler() {};
 
     // Getters
@@ -128,6 +130,7 @@ private:
 private:
     // Private Member Variables
     std::string _path;
+    std::function<void()> _checkpoint;
     LogData _data;                               ///< Full parsed data from LogData().
     std::vector<std::vector<Frame>> _all_frames; ///< Vector containing the vector of all frames for each lidar (i.e. [[frames lidar 0],[frames lidar 1],...[frames lidar n]])
     std::vector<Eigen::Isometry3f> _all_T;       ///< The relative transform of each LiDAR with respect to the robot.

@@ -6,6 +6,7 @@
 #include "helpers.h"
 #include "packet_assembler.h"
 #include "draw_primitives.h"
+#include "calibration_ui.h"
 
 std::vector<HCalibrationStep> collectHCalibrationSteps(
     const std::vector<Frame> &all_framesH,
@@ -46,6 +47,7 @@ std::vector<HCalibrationStep> collectHCalibrationSteps(
 
     for (size_t i = 1 + FRAME_START_IDX; i < all_framesH.size(); ++i)
     {
+        replayCheckpoint();
         printProgressStats(i, all_framesH.size(), start_time, is_timer_running);
 
         const auto &curr_frame = all_framesH[i];
@@ -79,7 +81,7 @@ std::vector<HCalibrationStep> collectHCalibrationSteps(
         const Eigen::Vector2f loc_pose = loc.X.translation();
         loc_history.push_back(loc_pose);
         w_X_l = loc.X;
-        if (loc._num_inliers > MIN_INLIERS)
+        if (loc._num_inliers > static_cast<uint32_t>(MIN_INLIERS))
         {
             w_X_l_calib = w_X_l;
             localized_curr = true;
@@ -132,7 +134,8 @@ std::vector<HCalibrationStep> collectHCalibrationSteps(
         if (plotting)
         {
             renderDebugUI("Localized", loc_canvas, gmap, loc.X, zs_voxel);
-            cv::waitKey(1); // Non-blocking for smooth playback
+            if (i == 1 + static_cast<size_t>(FRAME_START_IDX))
+                selectMainUiMap("Localized");
         }
 
         if (localized_curr)
@@ -167,6 +170,7 @@ void replayTrajectory(
 
     for (size_t i = 1 + FRAME_START_IDX; i < all_framesH.size(); ++i)
     {
+        replayCheckpoint();
         const auto curr_frame = all_framesH[i];
 
         const Eigen::Vector2f ticks(
@@ -202,6 +206,8 @@ std::vector<Scan> assembleDeskewedScans(
 
     for (size_t i = 0; i < pkts.size(); ++i)
     {
+        if (i % 256 == 0)
+            replayCheckpoint();
         if (i % 5000 == 0 || i == pkts.size() - 1)
         {
             std::cout << "Processing packet " << i + 1 << " / " << pkts.size() << "\r" << std::flush;

@@ -12,19 +12,30 @@
 void plotChi(const std::vector<float> &history);
 
 /**
- * @brief Plot 2D trajectory
- * @param odom_history Vector of 2D pose coordinates
- * @param label_id Legend display name for the trajectory line. Default to "Odometry"
+ * @brief Type of trajectory displayed in the comparison.
  */
-void plotTrajectory(const std::vector<Eigen::Vector2f> &odom_history, const char *label_id = "Odometry");
+enum class TrajectoryKind
+{
+    odometry,
+    localized,
+    localized_before,
+    localized_after,
+    calibrated
+};
+
+void plotTrajectory(const std::vector<Eigen::Vector2f> &trajectory, TrajectoryKind kind);
 
 /**
  * @brief If given, renders the plot of Chi2, odometry and localized/calibrated trajectories.
  * @param odom_history Raw odometry trajectory points
- * @param cal_odom_history Localized/calibrated trajectory points
+ * @param localized_history Localized trajectory points
  * @param history Vector of Chi2 values per iteration
+ * @param calibrated_history Post-calibration odometry trajectory points
  */
-void renderPlot(const std::vector<Eigen::Vector2f> &odom_history = {}, const std::vector<Eigen::Vector2f> &cal_odom_history = {}, const std::vector<float> &history = {});
+void renderPlot(const std::vector<Eigen::Vector2f> &odom_history = {},
+                const std::vector<Eigen::Vector2f> &localized_history = {},
+                const std::vector<float> &history = {},
+                const std::vector<Eigen::Vector2f> &calibrated_history = {});
 
 /**
  * @brief Render 2D map coloring walls (red) and floor (blue) points

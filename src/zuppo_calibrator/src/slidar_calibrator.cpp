@@ -1,19 +1,25 @@
 #include "slidar_calibrator.h"
 #include <iostream>
 
-std::vector<float> SLidarCalibrator::calibrate(const std::vector<SCalibrationStep> &steps, const size_t max_iterations)
+std::vector<float> SLidarCalibrator::calibrate(const std::vector<SCalibrationStep> &steps, const size_t max_iterations,
+                                              const std::function<void()> &checkpoint)
 {
     std::vector<float> chi_history;
     chi_history.reserve(max_iterations);
 
     for (size_t iter = 0; iter < max_iterations; ++iter)
     {
+        if (checkpoint)
+            checkpoint();
         reset();
         for (const auto &step : steps)
         {
+            if (checkpoint)
+                checkpoint();
             for (int i = 0; i < step.l_z.cols(); ++i)
             {
-
+                if (checkpoint && i % 256 == 0)
+                    checkpoint();
                 addMeasurement(step.w_T_r, step.l_z.col(i));
             }
         }
@@ -27,7 +33,7 @@ std::vector<float> SLidarCalibrator::calibrate(const std::vector<SCalibrationSte
 
 void SLidarCalibrator::update()
 {
-    H += Eigen::Matrix<float, 5, 5>::Identity() * 0.001;
+    H += Eigen::Matrix<float, 5, 5>::Identity() * SCALIBRATION_SOLVER_DAMPING;
     dx = H.ldlt().solve(b);
 
     Eigen::Isometry3f dX = buildIsometryFromState(dx, 0);

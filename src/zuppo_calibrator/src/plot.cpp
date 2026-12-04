@@ -1,21 +1,23 @@
-#include <unistd.h>
 #include <cmath>
 #include <iostream>
 
-#include <GLFW/glfw3.h>
-#include <backends/imgui_impl_glfw.h>
-#include <backends/imgui_impl_opengl3.h>
-#include "polyscope/polyscope.h"
-#include "polyscope/point_cloud.h"
+#include <imgui.h>
+#include <implot.h>
 #include "draw_primitives.h"
+#include "display_utils.h"
+#include "calibration_ui.h"
 
 #include "params.h"
 #include "structs.h"
 #include "grid_map.h"
+#include "plot.h"
 
 #include <fstream>
+#include <iomanip>
 #include <limits>
 #include <algorithm>
+#include <sstream>
+#include <stdexcept>
 
 // ------------------------------------------------------------------
 // Minimal, dependency-free SVG line-plot exporter.
@@ -352,45 +354,64 @@ void saveChiSvg(const std::vector<float> &history, const std::string &filename =
     SvgPlot::save(filename, {s}, "Iterations", "Cost");
 }
 
-// Writes trajectories.svg from odometry and localized trajectories.
+namespace
+{
+    struct TrajectoryStyle
+    {
+        const char *label;
+        const char *svg_color;
+        ImVec4 color;
+    };
+
+    TrajectoryStyle trajectoryStyle(TrajectoryKind kind)
+    {
+        switch (kind)
+        {
+        case TrajectoryKind::odometry:
+            return {"Odometry before", "#1f77b4", ImVec4(31.f / 255.f, 119.f / 255.f, 180.f / 255.f, 1.f)};
+        case TrajectoryKind::localized:
+            return {"Localized", "#ff7f0e", ImVec4(1.f, 127.f / 255.f, 14.f / 255.f, 1.f)};
+        case TrajectoryKind::localized_before:
+            return {"Localized before", "#ff7f0e", ImVec4(1.f, 127.f / 255.f, 14.f / 255.f, 1.f)};
+        case TrajectoryKind::localized_after:
+            return {"Localized after", "#b57bee", ImVec4(181.f / 255.f, 123.f / 255.f, 238.f / 255.f, 1.f)};
+        case TrajectoryKind::calibrated:
+            return {"Odometry after", "#2ca02c", ImVec4(44.f / 255.f, 160.f / 255.f, 44.f / 255.f, 1.f)};
+        }
+        throw std::invalid_argument("Unknown trajectory kind");
+    }
+}
+
+// Writes trajectories.svg using the same series and colors as the GUI.
 void saveTrajectoriesSvg(const std::vector<Eigen::Vector2f> &odom_history,
-                         const std::vector<Eigen::Vector2f> &cal_odom_history,
+                         const std::vector<Eigen::Vector2f> &localized_history,
+                         const std::vector<Eigen::Vector2f> &calibrated_history,
                          const std::string &filename = "trajectories.svg")
 {
-    if (odom_history.empty() && cal_odom_history.empty())
+    if (odom_history.empty() && localized_history.empty() && calibrated_history.empty())
         return;
 
     std::vector<SvgPlot::Series> series;
-
-    if (!odom_history.empty())
+    const auto add_series = [&](const std::vector<Eigen::Vector2f> &trajectory, TrajectoryKind kind)
     {
+        if (trajectory.empty())
+            return;
+        const auto style = trajectoryStyle(kind);
         SvgPlot::Series s;
-        s.color = "#e74c3c";
-        s.label = "Odometry";
-        s.xs.reserve(odom_history.size());
-        s.ys.reserve(odom_history.size());
-        for (const auto &p : odom_history)
+        s.color = style.svg_color;
+        s.label = style.label;
+        s.xs.reserve(trajectory.size());
+        s.ys.reserve(trajectory.size());
+        for (const auto &p : trajectory)
         {
             s.xs.push_back(static_cast<double>(p.x()));
             s.ys.push_back(static_cast<double>(p.y()));
         }
         series.push_back(std::move(s));
-    }
-
-    if (!cal_odom_history.empty())
-    {
-        SvgPlot::Series s;
-        s.color = "#27ae60";
-        s.label = "Localized";
-        s.xs.reserve(cal_odom_history.size());
-        s.ys.reserve(cal_odom_history.size());
-        for (const auto &p : cal_odom_history)
-        {
-            s.xs.push_back(static_cast<double>(p.x()));
-            s.ys.push_back(static_cast<double>(p.y()));
-        }
-        series.push_back(std::move(s));
-    }
+    };
+    add_series(odom_history, TrajectoryKind::odometry);
+    add_series(localized_history, TrajectoryKind::localized);
+    add_series(calibrated_history, TrajectoryKind::calibrated);
 
     SvgPlot::save(filename, series, "X [m]", "Y [m]");
 }
@@ -418,13 +439,14 @@ void plotChi(const std::vector<float> &history)
     ImGui::End();
 }
 
-void plotTrajectory(const std::vector<Eigen::Vector2f> &odom_history, const char *label_id)
+void plotTrajectory(const std::vector<Eigen::Vector2f> &odom_history, TrajectoryKind kind)
 {
     if (odom_history.empty())
         return;
-    ImPlot::SetNextLineStyle(IMPLOT_AUTO_COL, 3.0f); // 3.0f is the line weight in pixels
+    const auto style = trajectoryStyle(kind);
+    ImPlot::SetNextLineStyle(style.color, 3.0f);
     ImPlot::PlotLineG(
-        label_id,
+        style.label,
         [](int idx, void *data)
         {
             auto *h = static_cast<const std::vector<Eigen::Vector2f> *>(data);
@@ -434,100 +456,17 @@ void plotTrajectory(const std::vector<Eigen::Vector2f> &odom_history, const char
         static_cast<int>(odom_history.size()));
 }
 
-void renderPlot(const std::vector<Eigen::Vector2f> &odom_history, const std::vector<Eigen::Vector2f> &cal_odom_history, const std::vector<float> &history)
+void renderPlot(const std::vector<Eigen::Vector2f> &odom_history,
+                const std::vector<Eigen::Vector2f> &localized_history,
+                const std::vector<float> &history,
+                const std::vector<Eigen::Vector2f> &calibrated_history)
 {
     // Export SVGs directly from the data (independent of ImPlot's GUI
     // rendering pipeline), so they're written as soon as the data is ready.
     saveChiSvg(history);
-    saveTrajectoriesSvg(odom_history, cal_odom_history);
+    saveTrajectoriesSvg(odom_history, localized_history, calibrated_history);
 
-    if (!glfwInit())
-    {
-        std::cerr << "plot(): failed to initialize GLFW" << std::endl;
-        return;
-    }
-
-    GLFWwindow *prev_context = glfwGetCurrentContext();
-    ImGuiContext *prev_imgui_ctx = ImGui::GetCurrentContext();
-    ImPlotContext *prev_implot_ctx = ImPlot::GetCurrentContext();
-
-    glfwDefaultWindowHints();
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_COMPAT_PROFILE);
-    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_FALSE);
-
-    GLFWwindow *window = glfwCreateWindow(1280, 720, "Plot", NULL, NULL);
-    if (!window)
-    {
-        std::cerr << "plot(): failed to create GLFW window" << std::endl;
-        if (prev_context)
-            glfwMakeContextCurrent(prev_context);
-        return;
-    }
-    glfwMakeContextCurrent(window);
-    glfwSwapInterval(1);
-
-    ImGuiContext *imgui_ctx = ImGui::CreateContext();
-    ImGui::SetCurrentContext(imgui_ctx);
-    ImPlotContext *implot_ctx = ImPlot::CreateContext();
-    ImPlot::SetCurrentContext(implot_ctx);
-
-    ImGui_ImplGlfw_InitForOpenGL(window, true);
-    ImGui_ImplOpenGL3_Init("#version 130");
-    ImGui::StyleColorsDark();
-
-    while (!glfwWindowShouldClose(window))
-    {
-        glfwPollEvents();
-        glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-
-        ImGui_ImplOpenGL3_NewFrame();
-        ImGui_ImplGlfw_NewFrame();
-        ImGui::NewFrame();
-
-        // #### PLOT ####
-        if (!history.empty())
-            plotChi(history);
-
-        if (!odom_history.empty() || !cal_odom_history.empty())
-        {
-            ImGui::Begin("Trajectories plot");
-            if (ImPlot::BeginPlot("Trajectories", ImVec2(-1, -1)))
-            {
-                ImPlot::SetupAxes("X [m]", "Y [m]");
-
-                plotTrajectory(odom_history, "Odometry");
-                plotTrajectory(cal_odom_history, "Localized");
-
-                ImPlot::EndPlot();
-            }
-            ImGui::End();
-        }
-        // ##############
-
-        ImGui::Render();
-        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-
-        glfwSwapBuffers(window);
-    }
-
-    ImGui_ImplOpenGL3_Shutdown();
-    ImGui_ImplGlfw_Shutdown();
-
-    ImPlot::DestroyContext(implot_ctx);
-    ImGui::DestroyContext(imgui_ctx);
-
-    glfwDestroyWindow(window);
-
-    // Handle previous context safely
-    if (prev_context)
-        glfwMakeContextCurrent(prev_context);
-    if (prev_imgui_ctx)
-        ImGui::SetCurrentContext(prev_imgui_ctx);
-    if (prev_implot_ctx)
-        ImPlot::SetCurrentContext(prev_implot_ctx);
+    showMainUiPlots(odom_history, localized_history, history, calibrated_history);
 }
 
 void plotFloorAndWall2D(Canvas colored_bg,
@@ -540,12 +479,15 @@ void plotFloorAndWall2D(Canvas colored_bg,
 
     for (const auto &step : calibration_vector)
     {
+        replayCheckpoint();
         const Eigen::Matrix3Xf world_points = step.w_T_r * r_X_l * step.l_z;
 
         for (int i = 0; i < world_points.cols(); ++i)
         {
+            if (i % 1024 == 0)
+                replayCheckpoint();
             const float z = world_points(2, i);
-            const bool is_wall = (z >= Z_WALL_MIN);
+            const bool is_wall = (z >= Z_WALL_MIN && z < Z_WALL_MAX);
             const bool is_floor = (z >= Z_FLOOR_MIN && z < Z_FLOOR_MAX);
 
             if (!is_wall && !is_floor)
@@ -580,8 +522,9 @@ void plotFloorAndWall2D(Canvas colored_bg,
         drawPoints(colored_bg, gmap, wall_points, cv::Scalar(0, 0, 255));
     }
 
-    cv::imshow("Floor and Walls", colored_bg);
-    cv::waitKey(20000);
+    updateMainUiCanvas("Pavimento e pareti", colored_bg);
+    selectMainUiMap("Pavimento e pareti");
+    replayCheckpoint();
 }
 
 void plotFloorAndWall3D(
@@ -589,18 +532,21 @@ void plotFloorAndWall3D(
     const Eigen::Isometry3f &r_X_l,
     const GridMap &gmap)
 {
-    std::vector<glm::vec3> wall_points;
-    std::vector<glm::vec3> floor_points;
+    std::vector<Eigen::Vector3f> wall_points;
+    std::vector<Eigen::Vector3f> floor_points;
     double sum = 0.0, sum_sq = 0.0;
     size_t floor_count = 0;
     for (const auto &step : calibration_vector)
     {
+        replayCheckpoint();
         const Eigen::Matrix3Xf world_points = step.w_T_r * r_X_l * step.l_z;
 
         for (int i = 0; i < world_points.cols(); ++i)
         {
+            if (i % 1024 == 0)
+                replayCheckpoint();
             const float z = world_points(2, i);
-            const bool is_wall = (z >= Z_FLOOR_MAX);
+            const bool is_wall = (z >= Z_WALL_MIN && z < Z_WALL_MAX);
             const bool is_floor = (z >= Z_FLOOR_MIN && z < Z_FLOOR_MAX);
 
             if (!is_wall && !is_floor)
@@ -617,11 +563,11 @@ void plotFloorAndWall3D(
 
             if (is_wall)
             {
-                wall_points.emplace_back(p.y(), z, p.x());
+                wall_points.emplace_back(world_points.col(i));
             }
             else
             {
-                floor_points.emplace_back(p.y(), z, p.x());
+                floor_points.emplace_back(world_points.col(i));
                 sum += z;
                 sum_sq += static_cast<double>(z) * z;
                 ++floor_count;
@@ -629,36 +575,20 @@ void plotFloorAndWall3D(
         }
     }
 
-    static bool initialized = false;
-    if (!initialized)
+    if (floor_count > 0)
     {
-        polyscope::init();
-        initialized = true;
+        const double mean = sum / floor_count;
+        const double rms = std::sqrt(sum_sq / floor_count);
+        const double var = sum_sq / floor_count - mean * mean;
+        const double std = std::sqrt(std::max(0.0, var));
+        std::cout << "N: " << floor_count
+                  << ", Mean: " << mean
+                  << ", RMS: " << rms
+                  << ", STD: " << std << std::endl;
     }
 
-    auto *wall_cloud = polyscope::registerPointCloud("Wall", wall_points);
-    wall_cloud->setPointColor({1.0f, 0.0f, 0.0f}); // Red
-    wall_cloud->setPointRadius(0.001f);
-
-    auto *floor_cloud = polyscope::registerPointCloud("Floor", floor_points);
-    floor_cloud->setPointColor({0.0f, 0.0f, 1.0f}); // Blue
-    floor_cloud->setPointRadius(0.001f);
-
-    const double mean = sum / floor_count;
-    const double rms = std::sqrt(sum_sq / floor_count);
-    const double var = sum_sq / floor_count - mean * mean;
-    const double std = std::sqrt(std::max(0.0, var));
-
-    std::cout << "N: " << floor_count
-              << ", Mean: " << mean
-              << ", RMS: " << rms
-              << ", STD: " << std << std::endl;
-
-    // polyscope::options::groundPlaneMode = polyscope::GroundPlaneMode::Tile;  // or TileReflection, ShadowOnly
-    // polyscope::options::groundPlaneHeightMode = polyscope::GroundPlaneHeightMode::Manual;
-    // polyscope::options::groundPlaneHeight = 0.0f;  // y = 0, i.e. world z = 0
-
-    polyscope::show();
+    updateMainUiPointCloud(wall_points, floor_points);
+    replayCheckpoint();
 }
 
 // void plotFloorAndWall3D(                  // ->DEPRECATED
