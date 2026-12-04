@@ -4,10 +4,6 @@ Zuppo is a low-cost, DIY differential-drive robot built for 3D reconstruction us
 <table align="center">
   <tr>
     <td align="center">
-      <img src="images/irl/zuppo.png" alt="The Zuppo mobile robot" width="360"><br>
-      <em>Robot platform</em>
-    </td>
-    <td align="center">
       <img src="images/irl/zuppo_measurements_readme.png" alt="Nominal robot measurements: 30 cm wheel baseline and 15 cm LiDAR offsets" width="280"><br>
       <em>Nominal measurements</em>
     </td>
