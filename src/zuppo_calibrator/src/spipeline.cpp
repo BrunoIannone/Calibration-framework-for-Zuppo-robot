@@ -31,9 +31,12 @@ void collectLocalizationPoses(
 
     double start_time = 0;
     bool is_timer_running = false;
+    const size_t first_frame = 1 + static_cast<size_t>(FRAME_START_IDX);
+    const size_t frame_count = all_framesH.size() > first_frame ? all_framesH.size() - first_frame : 0;
 
     for (size_t i = 1 + FRAME_START_IDX; i < all_framesH.size(); ++i)
     {
+        updateLogProgress(LogProgressStage::collecting_localization, i - first_frame, frame_count);
         replayCheckpoint();
         printProgressStats(i, all_framesH.size(), start_time, is_timer_running);
 
@@ -72,6 +75,9 @@ void collectLocalizationPoses(
         prev_frame = curr_frame;
         voxel._voxel_map.clear();
     }
+    updateLogProgress(LogProgressStage::collecting_localization, frame_count, frame_count);
+    replayCheckpoint();
+    clearLogProgress();
 }
 
 std::vector<SCalibrationStep> collectSCalibrationSteps(
@@ -95,9 +101,12 @@ std::vector<SCalibrationStep> collectSCalibrationSteps(
 
     Canvas back_image_temp;
     background_image.copyTo(back_image_temp);
+    const size_t first_frame = 1 + static_cast<size_t>(FRAME_START_IDX);
+    const size_t frame_count = all_framesS.size() > first_frame ? all_framesS.size() - first_frame : 0;
 
     for (size_t i = 1 + FRAME_START_IDX; i < all_framesS.size(); ++i)
     {
+        updateLogProgress(LogProgressStage::collecting_slanted, i - first_frame, frame_count);
         replayCheckpoint();
         printProgressStats(i, all_framesS.size(), start_time, is_timer_running);
 
@@ -118,6 +127,9 @@ std::vector<SCalibrationStep> collectSCalibrationSteps(
         voxel._voxel_map.clear();
     }
 
+    updateLogProgress(LogProgressStage::collecting_slanted, frame_count, frame_count);
+    replayCheckpoint();
+    clearLogProgress();
     return calibration_vector;
 }
 
@@ -142,7 +154,10 @@ std::vector<Scan3D> assembleDeskewedSScans(
     for (size_t i = 0; i < pkts.size(); ++i)
     {
         if (i % 256 == 0)
+        {
+            updateLogProgress(LogProgressStage::deskewing_slanted, i, pkts.size());
             replayCheckpoint();
+        }
         if (i % 5000 == 0 || i == pkts.size() - 1)
         {
             std::cout << "Processing packet " << i + 1 << " / " << pkts.size() << "\r" << std::flush;
@@ -229,6 +244,9 @@ std::vector<Scan3D> assembleDeskewedSScans(
         scans.push_back(std::move(current));
     }
 
+    updateLogProgress(LogProgressStage::deskewing_slanted, pkts.size(), pkts.size());
+    replayCheckpoint();
+    clearLogProgress();
     return scans;
 }
 
@@ -239,13 +257,23 @@ std::vector<Frame3D> assembleDeskewedSFrames(const LogData &data, uint8_t lidar_
     auto scans = assembleDeskewedSScans(data, data.lidar, lidar_idx, slidarc, zuppo);
     std::vector<Frame3D> frames;
     frames.reserve(scans.size());
+    size_t scan_index = 0;
     for (auto &scan : scans)
     {
+        if (scan_index % 256 == 0)
+        {
+            updateLogProgress(LogProgressStage::matching_slanted, scan_index, scans.size());
+            replayCheckpoint();
+        }
         Frame3D f;
         f.scan = std::move(scan);
         // f.odom = assembler.nearestOdom(data.odom, f.scan.timestamp);
         f.servo = assembler.nearestServo(data.servo, f.scan.timestamp);
         frames.push_back(std::move(f));
+        ++scan_index;
     }
+    updateLogProgress(LogProgressStage::matching_slanted, scans.size(), scans.size());
+    replayCheckpoint();
+    clearLogProgress();
     return frames;
 }

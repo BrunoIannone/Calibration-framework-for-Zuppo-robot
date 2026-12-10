@@ -329,6 +329,7 @@ target_precompile_headers(calibrator PRIVATE
 
 add_executable(zuppo_calibrator
      src/main.cpp  src/cloud_renderer.cpp  src/display_utils.cpp  src/hpipeline.cpp  src/spipeline.cpp
+     src/polyscope_viewer.cpp
 )
 
 target_include_directories(zuppo_calibrator
@@ -376,6 +377,17 @@ if(ZUPPO_BUILD_TESTS)
     target_include_directories(saved_calibration_test PRIVATE ${OpenCV_INCLUDE_DIRS})
     target_compile_options(saved_calibration_test PRIVATE ${PROJECT_WARNING_OPTIONS})
     add_test(NAME saved_calibration_test COMMAND saved_calibration_test)
+
+    add_executable(log_progress_test tests/log_progress_test.cpp)
+    target_link_libraries(log_progress_test PRIVATE packet_assembler)
+    target_compile_options(log_progress_test PRIVATE ${PROJECT_WARNING_OPTIONS})
+    add_test(NAME log_progress_test COMMAND log_progress_test)
+
+    add_executable(visualization_test tests/visualization_test.cpp src/polyscope_viewer.cpp)
+    target_include_directories(visualization_test PRIVATE src/include)
+    target_link_libraries(visualization_test PRIVATE Eigen3::Eigen polyscope)
+    target_compile_options(visualization_test PRIVATE ${PROJECT_WARNING_OPTIONS})
+    add_test(NAME visualization_test COMMAND visualization_test)
 endif()
 if(ZUPPO_BUILD_GPU_TESTS)
     find_path(EGL_INCLUDE_DIR EGL/egl.h)
@@ -389,4 +401,11 @@ if(ZUPPO_BUILD_GPU_TESTS)
     target_link_libraries(cloud_renderer_test PRIVATE Eigen3::Eigen OpenGL::GL ${EGL_LIBRARY})
     target_compile_options(cloud_renderer_test PRIVATE ${PROJECT_WARNING_OPTIONS})
     add_test(NAME cloud_renderer_test COMMAND cloud_renderer_test)
+
+    add_executable(polyscope_scene_test tests/polyscope_scene_test.cpp src/polyscope_viewer.cpp)
+    target_include_directories(polyscope_scene_test PRIVATE src/include)
+    target_link_libraries(polyscope_scene_test PRIVATE Eigen3::Eigen polyscope)
+    target_compile_options(polyscope_scene_test PRIVATE ${PROJECT_WARNING_OPTIONS})
+    add_test(NAME polyscope_scene_test COMMAND polyscope_scene_test)
+    set_tests_properties(polyscope_scene_test PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless")
 endif()

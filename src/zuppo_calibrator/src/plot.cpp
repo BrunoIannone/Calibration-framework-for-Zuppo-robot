@@ -11,6 +11,7 @@
 #include "structs.h"
 #include "grid_map.h"
 #include "plot.h"
+#include "visualization_ranges.h"
 
 #include <fstream>
 #include <iomanip>
@@ -487,10 +488,9 @@ void plotFloorAndWall2D(Canvas colored_bg,
             if (i % 1024 == 0)
                 replayCheckpoint();
             const float z = world_points(2, i);
-            const bool is_wall = (z >= Z_WALL_MIN && z < Z_WALL_MAX);
-            const bool is_floor = (z >= Z_FLOOR_MIN && z < Z_FLOOR_MAX);
+            const auto region = visualizationRegion(z, Z_FLOOR_MIN, Z_WALL_MIN, Z_WALL_MAX);
 
-            if (!is_wall && !is_floor)
+            if (region == VisualizationRegion::none)
                 continue;
 
             const Eigen::Vector2f p(world_points(0, i), world_points(1, i));
@@ -502,7 +502,7 @@ void plotFloorAndWall2D(Canvas colored_bg,
             if (gmap.at(pg.y(), pg.x()) == gmap.UNKNOWN)
                 continue;
 
-            if (is_wall)
+            if (region == VisualizationRegion::wall)
             {
                 wall_points.push_back(p);
             }
@@ -546,10 +546,9 @@ void plotFloorAndWall3D(
             if (i % 1024 == 0)
                 replayCheckpoint();
             const float z = world_points(2, i);
-            const bool is_wall = (z >= Z_WALL_MIN && z < Z_WALL_MAX);
-            const bool is_floor = (z >= Z_FLOOR_MIN && z < Z_FLOOR_MAX);
+            const auto region = visualizationRegion(z, Z_FLOOR_MIN, Z_WALL_MIN, Z_WALL_MAX);
 
-            if (!is_wall && !is_floor)
+            if (region == VisualizationRegion::none)
                 continue;
 
             const Eigen::Vector2f p(world_points(0, i), world_points(1, i));
@@ -561,7 +560,7 @@ void plotFloorAndWall3D(
             if (gmap.at(pg.y(), pg.x()) == gmap.UNKNOWN)
                 continue;
 
-            if (is_wall)
+            if (region == VisualizationRegion::wall)
             {
                 wall_points.emplace_back(world_points.col(i));
             }
@@ -587,7 +586,7 @@ void plotFloorAndWall3D(
                   << ", STD: " << std << std::endl;
     }
 
-    updateMainUiPointCloud(wall_points, floor_points);
+    updateMainUiPointCloud(std::move(wall_points), std::move(floor_points));
     replayCheckpoint();
 }
 

@@ -6,8 +6,9 @@
 #include <stdexcept>
 #include <utility>
 
-PacketAssembler::PacketAssembler(const std::string &path, std::function<void()> checkpoint)
-    : _checkpoint(std::move(checkpoint))
+PacketAssembler::PacketAssembler(const std::string &path, std::function<void()> checkpoint,
+                                 LogProgressCallback progress)
+    : _checkpoint(std::move(checkpoint)), _progress(std::move(progress))
 {
     _path = path;
     assemble();
@@ -80,19 +81,43 @@ UnicycleConfig PacketAssembler::parseUnicycleConfigLines(const std::string &line
 LogData PacketAssembler::parseLog()
 {
     LogData data;
-    std::ifstream f(_path);
+    std::ifstream f(_path, std::ios::binary | std::ios::ate);
     if (!f)
     {
         std::cerr << "PACKET ASSEMBLER: " << RED << "Cannot open " << RESET << _path << std::endl;
         return data;
     }
+    const auto end = f.tellg();
+    if (end < 0)
+        throw std::runtime_error("Cannot determine log size: " + _path);
+    const auto file_size = static_cast<std::size_t>(end);
+    f.seekg(0);
+    if (!f)
+        throw std::runtime_error("Cannot seek in log: " + _path);
+    if (_progress)
+        _progress(LogProgressStage::reading, 0, file_size, 0);
+
+    size_t lines_read = 0;
+    const auto checkpoint = [&]()
+    {
+        if (++lines_read % 256 != 0)
+            return;
+        if (_progress)
+        {
+            const auto position = f.tellg();
+            if (position < 0 && !f.eof())
+                throw std::runtime_error("Cannot determine log position: " + _path);
+            _progress(LogProgressStage::reading,
+                      position < 0 ? file_size : static_cast<std::size_t>(position), file_size, 0);
+        }
+        if (_checkpoint)
+            _checkpoint();
+    };
 
     std::string line;
-    size_t lines_read = 0;
     while (std::getline(f, line))
     {
-        if (_checkpoint && ++lines_read % 256 == 0)
-            _checkpoint();
+        checkpoint();
         if (line.empty())
             continue;
         std::istringstream ss(line);
@@ -147,8 +172,7 @@ LogData PacketAssembler::parseLog()
 
                 if (!std::getline(f, line))
                     throw std::runtime_error("Servo Log terminated unexpectedly");
-                if (_checkpoint && ++lines_read % 256 == 0)
-                    _checkpoint();
+                checkpoint();
 
                 ss = std::istringstream(line);
                 ss >> tag;
@@ -174,8 +198,7 @@ LogData PacketAssembler::parseLog()
 
                 if (!std::getline(f, line))
                     break; // EOF is OK
-                if (_checkpoint && ++lines_read % 256 == 0)
-                    _checkpoint();
+                checkpoint();
 
                 ss = std::istringstream(line);
                 ss >> tag;
@@ -202,6 +225,10 @@ LogData PacketAssembler::parseLog()
             data.servo.push_back(e);
         }
     }
+    if (f.bad())
+        throw std::runtime_error("Error reading log: " + _path);
+    if (_progress)
+        _progress(LogProgressStage::reading, file_size, file_size, 0);
     return data;
 }
 
@@ -255,10 +282,17 @@ std::vector<Scan> PacketAssembler::assembleScans(const std::vector<LidarPacket> 
     Scan current;
     int prev_idx = -1; // index of last accepted packet
     int packet_count = 0;
+    if (_progress)
+        _progress(LogProgressStage::assembling_scans, 0, pkts.size(), lidar_idx);
     for (size_t i = 0; i < pkts.size(); ++i)
     {
-        if (_checkpoint && i % 256 == 0)
-            _checkpoint();
+        if (i % 256 == 0)
+        {
+            if (_progress)
+                _progress(LogProgressStage::assembling_scans, i, pkts.size(), lidar_idx);
+            if (_checkpoint)
+                _checkpoint();
+        }
         const auto &pkt = pkts[i];
         if (pkt.idx != lidar_idx)
             continue;
@@ -304,6 +338,8 @@ std::vector<Scan> PacketAssembler::assembleScans(const std::vector<LidarPacket> 
     }
     if (!current.points.empty())
         scans.push_back(current);
+    if (_progress)
+        _progress(LogProgressStage::assembling_scans, pkts.size(), pkts.size(), lidar_idx);
     std::cerr << "\n  -LiDAR " << lidar_idx << ": " << packet_count << " packets" << std::endl;
     return scans;
 }
@@ -313,16 +349,26 @@ std::vector<Frame> PacketAssembler::assembleFrames(const LogData &data, const ui
     std::vector<Frame> frames;
     frames.reserve(scans.size());
     size_t scan_index = 0;
+    if (_progress)
+        _progress(LogProgressStage::matching_frames, 0, scans.size(), lidar_idx);
     for (auto &scan : scans)
     {
-        if (_checkpoint && scan_index++ % 256 == 0)
-            _checkpoint();
+        if (scan_index % 256 == 0)
+        {
+            if (_progress)
+                _progress(LogProgressStage::matching_frames, scan_index, scans.size(), lidar_idx);
+            if (_checkpoint)
+                _checkpoint();
+        }
         Frame f;
         f.scan = std::move(scan);
         // f.odom = nearestOdom(data.odom, f.scan.timestamp);
         f.servo = nearestServo(data.servo, f.scan.timestamp);
         frames.push_back(std::move(f));
+        ++scan_index;
     }
+    if (_progress)
+        _progress(LogProgressStage::matching_frames, scans.size(), scans.size(), lidar_idx);
     return frames;
 }
 

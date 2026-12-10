@@ -44,9 +44,12 @@ std::vector<HCalibrationStep> collectHCalibrationSteps(
     bool localized_curr = false;
     bool localized_prev = true;
     const Eigen::Isometry2f r_X_l_inv = hlidarc._r_X_l.inverse();
+    const size_t first_frame = 1 + static_cast<size_t>(FRAME_START_IDX);
+    const size_t frame_count = all_framesH.size() > first_frame ? all_framesH.size() - first_frame : 0;
 
     for (size_t i = 1 + FRAME_START_IDX; i < all_framesH.size(); ++i)
     {
+        updateLogProgress(LogProgressStage::localizing_horizontal, i - first_frame, frame_count);
         replayCheckpoint();
         printProgressStats(i, all_framesH.size(), start_time, is_timer_running);
 
@@ -137,6 +140,11 @@ std::vector<HCalibrationStep> collectHCalibrationSteps(
             if (i == 1 + static_cast<size_t>(FRAME_START_IDX))
                 selectMainUiMap("Localized");
         }
+        else
+        {
+            drawPoints(loc_canvas, gmap, zs_voxel, cv::Scalar(0, 0, 255), loc.X);
+            drawCircle(loc_canvas, gmap.worldToGrid(loc.X.translation()), 2, cv::Scalar(0, 255, 0));
+        }
 
         if (localized_curr)
         {
@@ -151,6 +159,14 @@ std::vector<HCalibrationStep> collectHCalibrationSteps(
         prev_frame = curr_frame;
         voxel._voxel_map.clear();
     }
+    if (!plotting)
+    {
+        selectMainUiMap("Localized");
+        updateMainUiCanvas("Localized", loc_canvas);
+    }
+    updateLogProgress(LogProgressStage::localizing_horizontal, frame_count, frame_count);
+    replayCheckpoint();
+    clearLogProgress();
     return calibration_vector;
 }
 
@@ -167,9 +183,12 @@ void replayTrajectory(
     const Eigen::Isometry2f r_X_l_inv = hlidarc._r_X_l.inverse();
 
     auto prev_frame = all_framesH[FRAME_START_IDX];
+    const size_t first_frame = 1 + static_cast<size_t>(FRAME_START_IDX);
+    const size_t frame_count = all_framesH.size() > first_frame ? all_framesH.size() - first_frame : 0;
 
     for (size_t i = 1 + FRAME_START_IDX; i < all_framesH.size(); ++i)
     {
+        updateLogProgress(LogProgressStage::replaying_trajectory, i - first_frame, frame_count);
         replayCheckpoint();
         const auto curr_frame = all_framesH[i];
 
@@ -184,6 +203,9 @@ void replayTrajectory(
 
         prev_frame = curr_frame;
     }
+    updateLogProgress(LogProgressStage::replaying_trajectory, frame_count, frame_count);
+    replayCheckpoint();
+    clearLogProgress();
 }
 
 std::vector<Scan> assembleDeskewedScans(
@@ -207,7 +229,10 @@ std::vector<Scan> assembleDeskewedScans(
     for (size_t i = 0; i < pkts.size(); ++i)
     {
         if (i % 256 == 0)
+        {
+            updateLogProgress(LogProgressStage::deskewing_horizontal, i, pkts.size());
             replayCheckpoint();
+        }
         if (i % 5000 == 0 || i == pkts.size() - 1)
         {
             std::cout << "Processing packet " << i + 1 << " / " << pkts.size() << "\r" << std::flush;
@@ -292,6 +317,9 @@ std::vector<Scan> assembleDeskewedScans(
         scans.push_back(std::move(current));
     }
 
+    updateLogProgress(LogProgressStage::deskewing_horizontal, pkts.size(), pkts.size());
+    replayCheckpoint();
+    clearLogProgress();
     return scans;
 }
 
@@ -302,13 +330,23 @@ std::vector<Frame> assembleDeskewedHFrames(const LogData &data, uint8_t lidar_id
     auto scans = assembleDeskewedScans(data, data.lidar, lidar_idx, hlidarc, zuppo);
     std::vector<Frame> frames;
     frames.reserve(scans.size());
+    size_t scan_index = 0;
     for (auto &scan : scans)
     {
+        if (scan_index % 256 == 0)
+        {
+            updateLogProgress(LogProgressStage::matching_horizontal, scan_index, scans.size());
+            replayCheckpoint();
+        }
         Frame f;
         f.scan = std::move(scan);
         // f.odom = assembler.nearestOdom(data.odom, f.scan.timestamp);
         f.servo = assembler.nearestServo(data.servo, f.scan.timestamp);
         frames.push_back(std::move(f));
+        ++scan_index;
     }
+    updateLogProgress(LogProgressStage::matching_horizontal, scans.size(), scans.size());
+    replayCheckpoint();
+    clearLogProgress();
     return frames;
 }

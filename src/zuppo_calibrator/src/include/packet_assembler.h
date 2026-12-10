@@ -7,6 +7,7 @@
 #include <Eigen/Geometry>
 
 #include "structs.h"
+#include "log_progress.h"
 
 /**
  * @brief Class responsible for parsing logs. It assembles LiDAR packets in full scans, and matches them with the odometry.
@@ -18,8 +19,10 @@ public:
      * @brief Construct a new Packet Assembler and automatically triggers processing.
      * @param path Path to the log data file.
      * @param checkpoint Optional callback during processing; exceptions propagate to the caller.
+     * @param progress Optional callback with stage, completed work, total work, and LiDAR index.
      */
-    PacketAssembler(const std::string &path, std::function<void()> checkpoint = {});
+    PacketAssembler(const std::string &path, std::function<void()> checkpoint = {},
+                    LogProgressCallback progress = {});
     PacketAssembler() {};
 
     // Getters
@@ -131,6 +134,7 @@ private:
     // Private Member Variables
     std::string _path;
     std::function<void()> _checkpoint;
+    LogProgressCallback _progress;
     LogData _data;                               ///< Full parsed data from LogData().
     std::vector<std::vector<Frame>> _all_frames; ///< Vector containing the vector of all frames for each lidar (i.e. [[frames lidar 0],[frames lidar 1],...[frames lidar n]])
     std::vector<Eigen::Isometry3f> _all_T;       ///< The relative transform of each LiDAR with respect to the robot.
