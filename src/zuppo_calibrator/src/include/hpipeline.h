@@ -4,6 +4,7 @@
 #include "dmap_localizer.h"
 #include "hlidar_calibrator.h"
 #include "voxel.h"
+#include "horizontal_replay.h"
 
 /**
  * @brief Collects valid calibration steps for horizontal LiDAR and odometry calibration from recorded data frames.
@@ -19,6 +20,7 @@
  * @param loc_history Output vector accumulating localized positions
  * @param zuppo Zuppo
  * @param w_X_l0 Initial LiDAR pose transformation in the world frame
+ * @param replay Optional output for manual inspection of the localized map
  * @return std::vector<HCalibrationStep> A collection of valid calibration steps
  */
 std::vector<HCalibrationStep> collectHCalibrationSteps(
@@ -32,7 +34,8 @@ std::vector<HCalibrationStep> collectHCalibrationSteps(
     std::vector<Eigen::Vector2f> &odom_history,
     std::vector<Eigen::Vector2f> &loc_history,
     const Zuppo &zuppo,
-    const Eigen::Isometry2f &w_X_l0);
+    const Eigen::Isometry2f &w_X_l0,
+    HorizontalReplay *replay = nullptr);
 
 /**
  * @brief Replays a trajectory using current parameters

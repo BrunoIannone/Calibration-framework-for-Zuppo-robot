@@ -19,7 +19,8 @@ std::vector<HCalibrationStep> collectHCalibrationSteps(
     std::vector<Eigen::Vector2f> &odom_history,
     std::vector<Eigen::Vector2f> &loc_history,
     const Zuppo &zuppo,
-    const Eigen::Isometry2f &w_X_l0)
+    const Eigen::Isometry2f &w_X_l0,
+    HorizontalReplay *replay)
 {
     std::vector<HCalibrationStep> calibration_vector;
     Chunk chunk;
@@ -46,6 +47,8 @@ std::vector<HCalibrationStep> collectHCalibrationSteps(
     const Eigen::Isometry2f r_X_l_inv = hlidarc._r_X_l.inverse();
     const size_t first_frame = 1 + static_cast<size_t>(FRAME_START_IDX);
     const size_t frame_count = all_framesH.size() > first_frame ? all_framesH.size() - first_frame : 0;
+    if (replay)
+        replay->begin(background_image, gmap, frame_count);
 
     for (size_t i = 1 + FRAME_START_IDX; i < all_framesH.size(); ++i)
     {
@@ -54,6 +57,7 @@ std::vector<HCalibrationStep> collectHCalibrationSteps(
         printProgressStats(i, all_framesH.size(), start_time, is_timer_running);
 
         const auto &curr_frame = all_framesH[i];
+        std::optional<HorizontalReplay::Segment> segment;
         const int dt = curr_frame.servo.timestamp - prev_frame.servo.timestamp;
 
         const Eigen::Vector2f ticks(
@@ -128,6 +132,7 @@ std::vector<HCalibrationStep> collectHCalibrationSteps(
                         const Eigen::Vector2i px_a = gmap.worldToGrid(chunk._step.T_a.translation());
                         const Eigen::Vector2i px_b = gmap.worldToGrid(chunk._step.T_b.translation());
                         drawLine(loc_canvas, px_a, px_b, cv::Scalar(255, 0, 0), 1);
+                        segment = HorizontalReplay::Segment{px_a, px_b};
                     }
                     chunk.reset();
                 }
@@ -145,6 +150,8 @@ std::vector<HCalibrationStep> collectHCalibrationSteps(
             drawPoints(loc_canvas, gmap, zs_voxel, cv::Scalar(0, 0, 255), loc.X);
             drawCircle(loc_canvas, gmap.worldToGrid(loc.X.translation()), 2, cv::Scalar(0, 255, 0));
         }
+        if (replay)
+            replay->append(loc.X, std::move(zs_voxel), segment, loc_canvas);
 
         if (localized_curr)
         {
@@ -164,6 +171,8 @@ std::vector<HCalibrationStep> collectHCalibrationSteps(
         selectMainUiMap("Localized");
         updateMainUiCanvas("Localized", loc_canvas);
     }
+    if (replay)
+        replay->finish(loc_canvas);
     updateLogProgress(LogProgressStage::localizing_horizontal, frame_count, frame_count);
     replayCheckpoint();
     clearLogProgress();

@@ -19,11 +19,8 @@
 /**
  * @brief Replay the trajectory and save localized pose with timestamp. This is needed to interpolate in the next steps
  * @param all_framesH      Vector of recorded horizontal LiDAR frames.
- * @param gmap             GridMap
  * @param loc              DMapLocalizer
  * @param voxel            Voxel
- * @param background_image Canvas displaying background maps for visualization
- * @param plotting         Boolean flag to enable or disable plotting during collection
  * @param loc_history      Output vector accumulating localized positions
  * @param zuppo            Zuppo
  * @param odom_buffer      Output map storing timestamp-to-isometry (`Eigen::Isometry2f`) localized poses.
@@ -33,7 +30,6 @@ void collectLocalizationPoses(
     const std::vector<Frame> &all_framesH,
     DMapLocalizer &loc,
     Voxel &voxel,
-    const Canvas &background_image,
     std::vector<Eigen::Vector2f> &loc_history,
     const Zuppo &zuppo,
     std::map<uint64_t, Eigen::Isometry2f> &odom_buffer,
@@ -43,22 +39,14 @@ void collectLocalizationPoses(
  * @brief Collects valid calibration steps for slanted LiDAR
  *
  * @param all_framesS Vector of recorded slanted LiDAR Frames
- * @param gmap GridMap
- * @param loc DMapLocalizer
- * @param slidarc SLidarCalibrator
- * @param voxel Voxel
- * @param background_image Canvas displaying background maps for visualization
- * @param plotting Boolean flag to enable or disable plotting during collection
- * @param odom_history Output vector accumulating odometry positions
- * @param loc_history Output vector accumulating localized positions
+ * @param voxel 3D voxel filter
  * @param zuppo Zuppo
- * @param w_X_l0 Initial LiDAR pose transformation in the world frame
+ * @param odom_buffer Localized horizontal LiDAR poses indexed by timestamp
  * @return std::vector<SCalibrationStep> A collection of valid calibration steps
  */
 std::vector<SCalibrationStep> collectSCalibrationSteps(
     const std::vector<Frame3D> &all_framesS,
     Voxel3D &voxel,
-    const Canvas &background_image,
     const Zuppo &zuppo,
     const std::map<uint64_t, Eigen::Isometry2f> &odom_buffer);
 

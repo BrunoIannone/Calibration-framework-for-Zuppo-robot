@@ -1,6 +1,7 @@
 #pragma once
 
 #include <vector>
+#include <string>
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
@@ -42,11 +43,13 @@ void renderPlot(const std::vector<Eigen::Vector2f> &odom_history = {},
  * @param calibration_vector Vector of calibration steps containing scan points
  * @param r_X_l Relative pose of the LiDAR w.r.t. the robot
  * @param gmap Grid map
+ * @param map_name Identifier of the destination map
  */
 void plotFloorAndWall2D(Canvas colored_bg,
                         const std::vector<SCalibrationStep> &calibration_vector,
                         const Eigen::Isometry3f &r_X_l,
-                        const GridMap &gmap);
+                        const GridMap &gmap,
+                        const std::string &map_name);
 
 /**
  * @brief Render 3D point cloud coloring walls (red) and floor (blue) points

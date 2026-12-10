@@ -207,31 +207,61 @@ make -j $(nproc)
 
 ### Step 4 — Run the calibrator
 
-Run without arguments to open the graphical configuration window. The setup screen groups the map, dataset, and optional saved parameters separately from the calibration options. It starts with the Hall map and dataset selected; use the browse buttons or edit the paths directly, then adjust map resolution and visualizations before starting:
+Run without arguments to open the graphical configuration window:
 
 ```bash
 ./zuppo_calibrator
 ```
 
-Choose Italian or English using the flag buttons at the top of the setup screen. The monitor starts hidden; select **Monitor** in the bottom-right corner to open it above the button. Terminal output and detailed errors from external libraries retain their original language.
+#### Setup
 
-The browse buttons open the system file chooser (on Linux, `kdialog` or `zenity` must be installed); paths can also be entered directly. During log loading, replay and scan preparation, a progress bar identifies the current phase and its percentage; it resets for each phase rather than estimating the total time for the whole calibration.
+- Choose English or Italian with the flag buttons. The labels below refer to the English interface; terminal output and third-party errors retain their original language.
+- Select a map, dataset, map resolution and starting sensor. The Hall map and dataset are preselected. Use the folder buttons or edit the paths directly. On Linux the file chooser requires `kdialog` or `zenity`.
+- Paths are relative to the working directory from which the program is launched; absolute paths also work. File chooser selections are converted to relative paths where possible.
+- Optionally select saved calibration parameters. Leave this field empty to use the nominal parameters from the log. The file supplies odometry and both LiDAR poses, not the map, log or hyperparameters.
+- Starting directly with the slanted LiDAR still deskews horizontal scans and localizes the robot, but does not optimize the horizontal parameters.
+- Choose whether to show replay visualizations, then select **Start calibration**. A progress bar reports the current log-processing phase and its percentage, not total calibration progress.
 
-Optionally select a previously saved calibration parameter file in the configuration window; leave it empty to use the robot parameters from the log. Choose whether to start with the horizontal LiDAR or go directly to the slanted LiDAR. Direct slanted startup still deskews the horizontal scans and localizes the robot to prepare the slanted calibration, but does not optimize the horizontal parameters. The selected file supplies odometry and both LiDAR poses, not the log, map, or hyperparameters. **Ripristina parametri del log** discards the current calibrations, restores the nominal log parameters and returns to horizontal calibration. Saving still writes `../calibrated_log_params.txt`, and can overwrite an existing file at that location.
+#### Replay and horizontal calibration
 
-To test the parameter save/load format, configure with `-DZUPPO_BUILD_TESTS=ON`, build the `saved_calibration_test` target and run `ctest --test-dir src/zuppo_calibrator/build -R '^saved_calibration_test$' --output-on-failure`.
+Select **Start replay** after the map loads. Use **Pause** and **Resume** during processing. With replay visualizations disabled, per-frame animation is skipped, but the final horizontal map still shows accumulated scans in red and the localized trajectory in green. The visualization setting can also be changed before the next replay.
 
-Maps and trajectory/cost plots are shown side by side in the same tab; drag the vertical divider to resize the panels and the horizontal divider to resize the trajectory and cost plots. After loading the map, select **Avvia replay** to start processing the log. Processing continues automatically through the horizontal calibration, while **Pausa** and **Riprendi** let you pause and resume. If visualizations during calibration are disabled, the per-frame map animation is skipped and the final map still shows the accumulated LiDAR scans in red and localized robot trajectory in green. The visualization flag can also be changed in the main window before repeating a replay. Zoom maps with the mouse wheel, pan them with the right or middle mouse button, and select **Adatta mappa** to reset the view. The 3D point cloud has its own tab in the same window. After horizontal calibration, hover over **Prova** for an explanation; the button re-deskews the log with the calibrated parameters and replays both odometry and localization. When the replay finishes, **Prova parametri** compares them with the localization from before calibration; the original calibration plots remain unchanged. Pan the comparison by dragging, zoom with the mouse wheel, and double-click to fit the data. The replay can also be paused. **Prova** can be run once per horizontal calibration; repeating calibration enables it again. The **Monitor messaggi** window stays in front of the other GUI panels and shows terminal output with its ANSI colors. Click **Monitor** at the bottom right to show or hide it; the button is brighter when the monitor is open. Right-click the button to enable or suppress messages in the monitor and terminal. After each calibration, use the GUI controls to repeat with the current parameters, save them, switch to slanted-LiDAR calibration, or finish. Saving writes `../calibrated_log_params.txt`, relative to the process working directory.
+The **Map and plots** tab displays maps and plots side by side:
 
-On the first transition to the slanted LiDAR, the GUI collects localization and scan data and prepares the pre-calibration **Pavimento e pareti** map and **Nuvola 3D**. Inspect both tabs, then select **Avvia calibrazione inclinata** to start optimization. These initial previews are generated even if visualizations during calibration are disabled; later previews still follow that setting. Selecting **Ripeti calibrazione** after completion starts the next slanted run without another preview confirmation. Hyperparameter edits made while inspecting the previews are staged for the next run, not the already-prepared one.
+- Drag the dividers to resize panels. Use **Expand** and **Restore** to toggle an individual panel.
+- Zoom maps with the mouse wheel, pan with the right or middle mouse button, and select **Fit map** to reset the view.
+- Once horizontal calibration finishes, use the slider and **Previous**/**Next** buttons in the **Localized** map to inspect the accumulated scans and trajectory frame by frame. Frame 0 is the initial map. This also works when replay animation was disabled. The latest **Test** replay replaces the inspected sequence. The viewer stores filtered scan points and poses, plus at most four intermediate map snapshots, rather than one image per frame.
+- After horizontal calibration, the trajectory plot compares pre-calibration odometry in blue, localization in orange and post-calibration odometry in green. The cost is shown alongside it; `trajectories.svg` uses the same colors and labels.
+- **Test** re-deskews and replays the log with the calibrated parameters. The **Test parameters** tab compares the resulting trajectories with the previous localization without changing the original plots. Drag to pan, use the mouse wheel to zoom and double-click to fit. Test is available once per horizontal calibration and becomes available again after repeating calibration.
 
-Use **Espandi** on the map, trajectory or cost panel to fill the visualization area. Select **Ripristina** on the expanded panel to return to the resizable split view.
+#### Slanted calibration
 
-In the **Nuvola 3D** tab, the cloud uses world X/Y for the map plane and Z for height. Drag with the left mouse button to orbit around the cloud (horizontally around its vertical axis, vertically to change the viewing elevation), drag with the right button to pan, and use the mouse wheel to zoom around the pointer. **Ripristina vista 3D** restores the initial view. The full point cloud is rendered inside the GUI using OpenGL. On Linux, **Apri in Polyscope** opens the current cloud in a separate Polyscope window, with floor in blue, walls in red, Z pointing up and point radius 0.003 in world units. The window updates automatically when a new cloud is generated, including after slanted calibration with replay visualizations disabled. The main application can continue while Polyscope is open; closing the main application leaves the last cloud visible in Polyscope.
+The horizontal LiDAR is used internally for localization. The map panel instead shows the slanted LiDAR's floor and wall projections, and the plot panel shows the slanted calibration cost.
 
-The floor/wall 2D and 3D visualizations classify points using `z_floor_min <= z < z_wall_min` for floor and `z_wall_min <= z <= z_wall_max` for walls, after the existing map filtering. These visualization intervals do not change the calibration's own floor and wall thresholds: calibration still uses `z_floor_min <= z < z_floor_max` and `z_wall_min <= z < z_wall_max`.
+On the first run, inspect **Floor and walls - before** and **3D cloud**, then select **Start slanted calibration**. These previews are prepared even when replay visualizations are disabled. After calibration, **Floor and walls - after** shows the result while the before map remains available for comparison. On each **Repeat calibration**, the previous after map becomes the new before map, and the new result becomes the after map. Both maps are retained regardless of the visualization setting.
 
-To run the optional offscreen OpenGL renderer test (requires EGL development headers and an EGL OpenGL driver):
+The slanted cost plot automatically fits each new result when first displayed; subsequent manual zoom and pan remain in effect until the next result. Repeated slanted calibrations start without another preview confirmation. Hyperparameter edits made while inspecting the first preview apply to the next run, not the already-prepared one.
+
+#### 3D cloud and Polyscope
+
+The **3D cloud** tab uses world X/Y for the map plane and Z for height. Drag with the left mouse button to orbit, drag with the right button to pan, and use the mouse wheel to zoom around the pointer. **Reset 3D view** restores the initial view. The cloud is rendered inside the GUI using OpenGL.
+
+On Linux, **Open in Polyscope** opens the current cloud in a separate window: floor is blue, walls are red, Z points up, and the point radius is 0.003 world units. The window updates when a new cloud is generated, including after slanted calibration with replay visualizations disabled. Closing the main application leaves the last cloud visible in Polyscope. Otherwise, later 3D previews follow the visualization setting.
+
+Both 2D and 3D views classify points after map filtering: floor uses `z_floor_min <= z < z_wall_min`, and walls use `z_wall_min <= z <= z_wall_max`. Calibration itself retains its separate thresholds: `z_floor_min <= z < z_floor_max` for floor and `z_wall_min <= z < z_wall_max` for walls.
+
+#### Parameters, saving and monitor
+
+- The **Hyperparameters** tab controls motion, localization, voxelization and calibration settings. Changes apply to the next calibration or test, not to an operation already in progress. Invalid settings prevent the next operation. **Reset default hyperparameters** restores the defaults for the next operation; structural constants are not editable.
+- After a calibration, **Restore log parameters** discards the current calibration, restores nominal odometry and both LiDAR poses from the log, and returns to horizontal calibration. It does not reset hyperparameters or delete saved files. Select **Start replay** to begin again.
+- **Save parameters** writes `../calibrated_log_params.txt` relative to the working directory and may overwrite an existing file. When finishing or switching sensors, a dialog offers to save, continue without saving, or cancel.
+- The **Message monitor** starts hidden. Click **Monitor** at the bottom right to show or hide it; the button is brighter while open. The monitor stays above the other panels and preserves terminal ANSI colors. Right-click **Monitor** to enable or suppress messages in both the monitor and terminal.
+
+#### Optional tests and command-line use
+
+To run the saved-parameter test, configure with `-DZUPPO_BUILD_TESTS=ON`, build `saved_calibration_test`, and run `ctest --test-dir src/zuppo_calibrator/build -R '^saved_calibration_test$' --output-on-failure` from the repository root.
+
+The optional offscreen OpenGL renderer test requires EGL development headers and an EGL OpenGL driver:
 
 ```bash
 cmake -S src/zuppo_calibrator -B src/zuppo_calibrator/build -DZUPPO_BUILD_GPU_TESTS=ON
@@ -239,9 +269,7 @@ cmake --build src/zuppo_calibrator/build --target cloud_renderer_test
 ctest --test-dir src/zuppo_calibrator/build -R '^cloud_renderer_test$' --output-on-failure
 ```
 
-The **Iperparametri** tab contains the adjustable motion, localization, voxelization and calibration settings. Changes are staged and applied at the next calibration or test replay, not midway through a run; invalid settings are reported and prevent starting the next operation. **Ripristina iperparametri predefiniti** restores the original settings for the next operation. After a calibration, **Ripristina parametri del log** restores the nominal odometry and both LiDAR poses from the loaded log and returns to the map; press **Avvia replay** to start horizontal calibration again. Hyperparameters can still be adjusted manually, but are not reset, and saved files are not deleted. When finishing or switching to the slanted LiDAR, a confirmation dialog offers to save, continue without saving, or cancel. Structural constants such as packet format and sensor indices are not editable.
-
-After horizontal calibration, the trajectory comparison and cost are displayed together without an additional confirmation: blue is pre-calibration odometry, orange is localization, and green is post-calibration odometry. The exported `trajectories.svg` uses the same colors and labels. The command-line invocation remains available:
+The command-line invocation remains available:
 
 ```text
 ./zuppo_calibrator <path_to_image: str> <resolution: float> <path_to_data:str> <plot:bool>

@@ -473,7 +473,8 @@ void renderPlot(const std::vector<Eigen::Vector2f> &odom_history,
 void plotFloorAndWall2D(Canvas colored_bg,
                         const std::vector<SCalibrationStep> &calibration_vector,
                         const Eigen::Isometry3f &r_X_l,
-                        const GridMap &gmap)
+                        const GridMap &gmap,
+                        const std::string &map_name)
 {
     std::vector<Eigen::Vector2f> wall_points;
     std::vector<Eigen::Vector2f> floor_points;
@@ -522,8 +523,8 @@ void plotFloorAndWall2D(Canvas colored_bg,
         drawPoints(colored_bg, gmap, wall_points, cv::Scalar(0, 0, 255));
     }
 
-    updateMainUiCanvas("Pavimento e pareti", colored_bg);
-    selectMainUiMap("Pavimento e pareti");
+    updateMainUiCanvas(map_name, colored_bg);
+    selectMainUiMap(map_name);
     replayCheckpoint();
 }
 

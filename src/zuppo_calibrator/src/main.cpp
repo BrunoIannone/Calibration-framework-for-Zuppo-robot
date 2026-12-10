@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <optional>
@@ -49,6 +50,9 @@ extern char **environ;
 #include "slidar_calibrator.h"
 #include "cloud_renderer.h"
 #include "polyscope_viewer.h"
+#include "configuration_paths.h"
+#include "cost_plot.h"
+#include "slanted_maps.h"
 #include <GLFW/glfw3.h>
 #include <backends/imgui_impl_glfw.h>
 #include <backends/imgui_impl_opengl3.h>
@@ -92,6 +96,7 @@ namespace
   CalibrationChoice calibration_choice = CalibrationChoice::none;
   CalibrationChoice pending_calibration_choice = CalibrationChoice::none;
   bool horizontal_calibration = true;
+  bool slanted_context = false;
   std::string calibration_message;
   bool calibration_save_error = false;
   struct UiClosed {};
@@ -99,10 +104,12 @@ namespace
   std::map<std::string, GLuint> canvas_textures;
   std::set<std::string> dirty_canvases;
   std::string requested_canvas;
+  HorizontalReplay horizontal_replay;
   std::vector<Eigen::Vector2f> displayed_odometry;
   std::vector<Eigen::Vector2f> displayed_localized;
   std::vector<Eigen::Vector2f> displayed_calibrated;
   std::vector<float> displayed_cost;
+  bool slanted_cost_needs_fit = false;
   std::vector<Eigen::Vector2f> test_odometry;
   std::vector<Eigen::Vector2f> test_localized;
   std::vector<Eigen::Vector2f> test_localized_before;
@@ -470,10 +477,13 @@ namespace
 
   void clearCalibrationViews()
   {
+    slanted_context = false;
+    horizontal_replay = HorizontalReplay{};
     displayed_odometry.clear();
     displayed_localized.clear();
     displayed_calibrated.clear();
     displayed_cost.clear();
+    slanted_cost_needs_fit = false;
     cloud_renderer.clear();
     cloud_error.clear();
     polyscope_error.clear();
@@ -929,6 +939,8 @@ namespace
       initial_directory = initial_directory.parent_path();
     if (initial_directory.empty())
       initial_directory = std::filesystem::current_path();
+    else
+      initial_directory = std::filesystem::absolute(initial_directory);
 
     const auto result = openNativeFileDialog(target, initial_directory);
     if (result.status == NativeFileDialogResult::Status::failed)
@@ -938,7 +950,7 @@ namespace
     }
     if (result.status == NativeFileDialogResult::Status::selected)
     {
-      const auto selected_path = result.path.string();
+      const auto selected_path = configurationPath(result.path, std::filesystem::current_path()).string();
       if (selected_path.size() >= destination.size())
       {
         error = tr("Il percorso selezionato e' troppo lungo.", "The selected path is too long.");
@@ -954,8 +966,9 @@ namespace
   ConfigurationResult showConfigurationWindow(CalibrationConfig &config)
   {
     const auto root = findRepositoryRoot();
-    config.map_path = (root / "assets/map/Hall/hall.png").string();
-    config.data_path = (root / "dataset/calibration/Hall/hall_log.txt").string();
+    const auto working_directory = std::filesystem::current_path();
+    config.map_path = configurationPath(root / "assets/map/Hall/hall.png", working_directory).string();
+    config.data_path = configurationPath(root / "dataset/calibration/Hall/hall_log.txt", working_directory).string();
 
     if (!main_ui_ready)
       return ConfigurationResult::failed;
@@ -1007,7 +1020,7 @@ namespace
       ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.16f, 0.17f, 0.18f, 1.0f));
       ImGui::BeginChild("File di input", ImVec2(0, 330), true);
       ImGui::TextColored(ImVec4(0.97f, 0.72f, 0.36f, 1.0f), "%s", tr("01  FILE DI INPUT", "01  INPUT FILES"));
-      ImGui::TextDisabled("%s", tr("La mappa deve avere il relativo file YAML nella stessa cartella.", "The map's YAML file must be in the same folder."));
+      ImGui::TextDisabled("%s", tr("Percorsi relativi alla cartella di avvio; YAML accanto alla mappa.", "Paths relative to launch directory; YAML next to map."));
       ImGui::Spacing();
 
       const auto path_row = [](const char *label, const char *input_id, const char *button_id,
@@ -1058,15 +1071,24 @@ namespace
       }
 
       ImGui::Spacing();
-      const float action_width = 168.0f;
+      const char *cancel_label = tr("Annulla", "Cancel");
+      const char *start_label = tr("Avvia calibrazione", "Start calibration");
+      const float padding = ImGui::GetStyle().FramePadding.x * 2.0f;
+      const float cancel_width = std::max(120.0f, ImGui::CalcTextSize(cancel_label).x + padding);
+      const float start_width = std::max(168.0f, ImGui::CalcTextSize(start_label).x + padding);
+      const float action_width = cancel_width + start_width + ImGui::GetStyle().ItemSpacing.x;
+      const bool actions_fit = action_width <= ImGui::GetContentRegionAvail().x;
       ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),
-                                    ImGui::GetWindowWidth() - action_width * 2.0f -
-                                        ImGui::GetStyle().ItemSpacing.x -
+                                    ImGui::GetWindowWidth() - (actions_fit ? action_width : cancel_width) -
                                         ImGui::GetStyle().WindowPadding.x));
-      if (ImGui::Button(tr("Annulla", "Cancel"), ImVec2(action_width, 42)))
+      if (ImGui::Button(cancel_label, ImVec2(cancel_width, 42)))
         glfwSetWindowShouldClose(main_window, GLFW_TRUE);
-      ImGui::SameLine();
-      if (coloredButton(tr("Avvia calibrazione", "Start calibration"), ButtonColor::green, ImVec2(action_width, 42)))
+      if (actions_fit)
+        ImGui::SameLine();
+      else
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),
+                                      ImGui::GetWindowWidth() - start_width - ImGui::GetStyle().WindowPadding.x));
+      if (coloredButton(start_label, ButtonColor::green, ImVec2(start_width, 42)))
       {
         const std::filesystem::path map_file(map_path.data());
         auto yaml_file = map_file;
@@ -1169,7 +1191,7 @@ void renderMainUiFrame()
     if (coloredButton(tr("Avvia calibrazione inclinata", "Start slanted calibration"), ButtonColor::green))
       ui_phase = UiPhase::replaying;
     ImGui::SameLine();
-    ImGui::TextWrapped("%s", tr("Anteprime pre-calibrazione pronte: consulta Pavimento e pareti e Nuvola 3D prima di avviare.", "Pre-calibration previews are ready: inspect Floor and walls and 3D cloud before starting."));
+    ImGui::TextWrapped("%s", tr("Anteprime pronte: consulta Pavimento e pareti - prima e Nuvola 3D prima di avviare.", "Pre-calibration previews are ready: inspect Floor and walls - before and 3D cloud before starting."));
     ImGui::TextDisabled("%s", tr("Gli iperparametri modificati ora si applicano alla prossima calibrazione, non a questa.", "Hyperparameter changes now apply to the next calibration, not this one."));
   }
   else if (ui_phase == UiPhase::awaiting_calibration_choice)
@@ -1283,7 +1305,7 @@ void renderMainUiFrame()
   requested_tab = -1;
   if (ImGui::BeginTabBar("Visualizzazioni"))
   {
-    if (ImGui::BeginTabItem(tr("Mappa e traiettoria", "Map and trajectory"), nullptr, selected_tab == 0 ? ImGuiTabItemFlags_SetSelected : 0))
+    if (ImGui::BeginTabItem(tr("Mappa e grafici###map_and_plots", "Map and plots###map_and_plots"), nullptr, selected_tab == 0 ? ImGuiTabItemFlags_SetSelected : 0))
     {
       const auto panel_mode = expanded_panel;
       const bool show_map = panel_mode == ExpandedPanel::none || panel_mode == ExpandedPanel::map;
@@ -1304,7 +1326,9 @@ void renderMainUiFrame()
         ImGui::TextColored(ImVec4(0.97f, 0.72f, 0.36f, 1.0f), "%s", tr("Mappe", "Maps"));
         sameLineIfFits(panel_mode == ExpandedPanel::map ? tr("Ripristina", "Restore") : tr("Espandi", "Expand"));
         panelExpandButton("mappa", ExpandedPanel::map);
-        if (displayed_canvases.empty())
+        if (slanted_context ? !displayed_canvases.contains(slanted_map_before) &&
+                                  !displayed_canvases.contains(slanted_map_after)
+                            : displayed_canvases.empty())
         {
           ImGui::TextDisabled("%s", tr("Le mappe appariranno qui durante la calibrazione.", "Maps will appear here during calibration."));
         }
@@ -1322,13 +1346,45 @@ void renderMainUiFrame()
           {
             for (const auto &[name, canvas] : displayed_canvases)
             {
+              if (slanted_context && name != slanted_map_before && name != slanted_map_after)
+                continue;
               const auto tab_flags = name == requested_canvas ? ImGuiTabItemFlags_SetSelected : 0;
               const std::string label = (name == "Mappa" ? tr("Mappa", "Map")
                                          : name == "Mappa distanze" ? tr("Mappa distanze", "Distance map")
-                                         : name == "Pavimento e pareti" ? tr("Pavimento e pareti", "Floor and walls")
+                                         : name == slanted_map_before ? tr("Pavimento e pareti - prima", "Floor and walls - before")
+                                         : name == slanted_map_after ? tr("Pavimento e pareti - dopo", "Floor and walls - after")
                                          : name.c_str()) + std::string("###") + name;
               if (!ImGui::BeginTabItem(label.c_str(), nullptr, tab_flags))
                 continue;
+
+              if (name == "Localized" && !slanted_context && horizontal_calibration &&
+                  ui_phase == UiPhase::awaiting_calibration_choice && horizontal_replay.available())
+              {
+                uint64_t frame = horizontal_replay.currentFrame();
+                const uint64_t last_frame = horizontal_replay.frameCount();
+                const uint64_t first_frame = 0;
+                ImGui::BeginDisabled(frame == first_frame);
+                if (ImGui::Button(tr("Precedente", "Previous")))
+                  --frame;
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::BeginDisabled(frame == last_frame);
+                if (ImGui::Button(tr("Successivo", "Next")))
+                  ++frame;
+                ImGui::EndDisabled();
+                ImGui::SetNextItemWidth(-1);
+                ImGui::SliderScalar("##frame_replay", ImGuiDataType_U64,
+                                    &frame, &first_frame, &last_frame, "Frame %llu");
+                if (frame != horizontal_replay.currentFrame())
+                {
+                  displayed_canvases.at(name) = horizontal_replay.seek(static_cast<size_t>(frame)).clone();
+                  dirty_canvases.insert(name);
+                }
+                ImGui::TextDisabled(tr("Frame %llu / %llu (0 = mappa iniziale)",
+                                       "Frame %llu / %llu (0 = initial map)"),
+                                    static_cast<unsigned long long>(frame),
+                                    static_cast<unsigned long long>(last_frame));
+              }
 
               auto &texture = canvas_textures[name];
               if (texture == 0)
@@ -1435,7 +1491,9 @@ void renderMainUiFrame()
       if (show_plots)
       {
         ImGui::BeginChild("Pannello traiettoria", ImVec2(show_map ? usable_width - map_width : panel_area.x, panel_area.y), true);
-        ImGui::TextColored(ImVec4(0.97f, 0.72f, 0.36f, 1.0f), "%s", tr("Traiettoria e costo", "Trajectory and cost"));
+        ImGui::TextColored(ImVec4(0.97f, 0.72f, 0.36f, 1.0f), "%s",
+                           slanted_context ? tr("Costo calibrazione inclinata", "Slanted calibration cost")
+                                           : tr("Traiettoria e costo", "Trajectory and cost"));
         if (!displayed_calibrated.empty() && !displayed_localized.empty())
           ImGui::TextWrapped("%s", tr("La localizzazione mostrata qui precede la calibrazione. Usa Prova per ricalcolarla.", "Localization shown here is from before calibration. Use Test to recompute it."));
         if (displayed_odometry.empty() && displayed_localized.empty() &&
@@ -1443,7 +1501,9 @@ void renderMainUiFrame()
         {
           if (panel_mode == ExpandedPanel::trajectory || panel_mode == ExpandedPanel::cost)
             panelExpandButton("grafico vuoto", panel_mode);
-          ImGui::TextDisabled("%s", tr("I grafici appariranno qui durante la calibrazione.", "Plots will appear here during calibration."));
+          ImGui::TextDisabled("%s", slanted_context
+                                         ? tr("Il costo apparira' al termine della calibrazione.", "The cost will appear after calibration.")
+                                         : tr("I grafici appariranno qui durante la calibrazione.", "Plots will appear here during calibration."));
         }
         else
         {
@@ -1501,12 +1561,8 @@ void renderMainUiFrame()
           if (has_cost)
           {
             panelExpandButton("costo", ExpandedPanel::cost);
-            if (ImPlot::BeginPlot(tr("Costo", "Cost"), ImVec2(-1, -1)))
-            {
-              ImPlot::SetupAxes(tr("Iterazioni", "Iterations"), tr("Costo", "Cost"));
-              ImPlot::PlotLine(tr("Costo", "Cost"), displayed_cost.data(), static_cast<int>(displayed_cost.size()));
-              ImPlot::EndPlot();
-            }
+            drawCostPlot(tr("Costo", "Cost"), tr("Iterazioni", "Iterations"),
+                         displayed_cost, slanted_cost_needs_fit);
           }
         }
         ImGui::EndChild();
@@ -1779,6 +1835,7 @@ void showMainUiPlots(const std::vector<Eigen::Vector2f> &odometry,
   displayed_localized = localized;
   displayed_calibrated = calibrated;
   displayed_cost = cost;
+  slanted_cost_needs_fit = slanted_context && !cost.empty();
   requested_tab = 0;
   replayCheckpoint();
 }
@@ -2075,6 +2132,7 @@ int runCalibration(int argc, char **argv)
 
   while (true)
   {
+    slanted_context = false;
     uint8_t lidar_idx = HLIDAR_IDX_FOR_ODOMETRY_CALIBRATION;
 
     // zuppo._lidar_vec[lidar_idx]._r_X_l.translation() = Eigen::Vector3f(-0.15f, 0.f, 0.f);
@@ -2119,7 +2177,7 @@ int runCalibration(int argc, char **argv)
 
       const auto deskewed_frames = assembleDeskewedHFrames(assembler.getLogData(), lidar_idx, lidarc, zuppo);
 
-      auto calibration_vector = collectHCalibrationSteps(deskewed_frames, gmap, loc, lidarc, voxel, colored_bg, plotting_enabled, odom_history, loc_history, zuppo, start);
+      auto calibration_vector = collectHCalibrationSteps(deskewed_frames, gmap, loc, lidarc, voxel, colored_bg, plotting_enabled, odom_history, loc_history, zuppo, start, &horizontal_replay);
       cout << GREEN << "\nCalibration steps collected: " << RESET << calibration_vector.size() << std::endl;
 
       renderPlot(odom_history, loc_history);
@@ -2159,7 +2217,7 @@ int runCalibration(int argc, char **argv)
         odometry.reserve(test_frames.size());
         localized.reserve(test_frames.size());
         collectHCalibrationSteps(test_frames, gmap, test_loc, test_lidarc, test_voxel, colored_bg, false,
-                                 odometry, localized, zuppo, start);
+                                 odometry, localized, zuppo, start, &horizontal_replay);
         endReplay();
         test_odometry = std::move(odometry);
         test_localized = std::move(localized);
@@ -2171,6 +2229,7 @@ int runCalibration(int argc, char **argv)
       if (choice == CalibrationChoice::next)
       {
         std::cout << GREEN << "\nMoving to slanted LiDAR calibration." << RESET << std::endl;
+        horizontal_replay = HorizontalReplay{};
         all_framesH = deskewed_frames;
         restart = false;
       }
@@ -2196,6 +2255,16 @@ int runCalibration(int argc, char **argv)
     // zuppo._lidar_vec[SLIDAR_IDX_FOR_CALIBRATION]._r_X_l.translation().z() = 0.15f;
 
     lidar_idx = SLIDAR_IDX_FOR_CALIBRATION;
+    slanted_context = true;
+    displayed_canvases.erase(slanted_map_before);
+    displayed_canvases.erase(slanted_map_after);
+    requested_canvas.clear();
+    displayed_odometry.clear();
+    displayed_localized.clear();
+    displayed_calibrated.clear();
+    displayed_cost.clear();
+    test_available = false;
+    expanded_panel = ExpandedPanel::none;
 
     std::cerr << YELLOW << "\nVertical lidar matrix:\n"
               << RESET
@@ -2207,23 +2276,31 @@ int runCalibration(int argc, char **argv)
 
     while (restart)
     {
+      if (!first_slanted_run)
+      {
+        beginSlantedMapRun(displayed_canvases, dirty_canvases);
+        selectMainUiMap(slanted_map_before);
+      }
       DMapLocalizer loc(dmap, MAX_RANGE, USE_BILINEAR, LOCALIZE_POINT_DAMPING, KERNEL_THRESHOLD, LOCALIZE_MAX_ERROR);
       refreshDistanceMap(loc, dmap);
       Voxel voxel(VOXEL_RESOLUTION);
       Voxel3D voxel3d(VOXEL_RESOLUTION);
       std::map<uint64_t, Eigen::Isometry2f> odom_buffer;
       std::vector<Eigen::Vector2f> loc_history;
-      collectLocalizationPoses(all_framesH, loc, voxel, colored_bg, loc_history, zuppo, odom_buffer, start);
+      displayed_cost.clear();
+      collectLocalizationPoses(all_framesH, loc, voxel, loc_history, zuppo, odom_buffer, start);
       SLidarCalibrator slidarc(zuppo, SLIDAR_IDX_FOR_CALIBRATION, gmap, loc, SCALIBRATION_MAX_ERROR, SCALIBRATION_KERNEL_THRESHOLD, SCALIBRATION_DAMPING);
 
       const auto deskewed_sframes = assembleDeskewedSFrames(assembler.getLogData(), SLIDAR_IDX_FOR_CALIBRATION, slidarc, zuppo);
 
-      auto calibration_vector = collectSCalibrationSteps(deskewed_sframes, voxel3d, colored_bg, zuppo, odom_buffer);
+      auto calibration_vector = collectSCalibrationSteps(deskewed_sframes, voxel3d, zuppo, odom_buffer);
 
+      if (first_slanted_run)
+        plotFloorAndWall2D(colored_bg.clone(), calibration_vector, slidarc._r_X_l, gmap, slanted_map_before);
       if (plotting_enabled || first_slanted_run)
       {
-        plotFloorAndWall2D(colored_bg.clone(), calibration_vector, slidarc._r_X_l, gmap);
         plotFloorAndWall3D(calibration_vector, slidarc._r_X_l, gmap);
+        selectMainUiMap(slanted_map_before);
       }
 
       if (first_slanted_run)
@@ -2240,10 +2317,7 @@ int runCalibration(int argc, char **argv)
                 << zuppo._lidar_vec[SLIDAR_IDX_FOR_CALIBRATION]._r_X_l.matrix() << std::endl;
       renderPlot({}, {}, history);
 
-      if (plotting_enabled)
-      {
-        plotFloorAndWall2D(colored_bg.clone(), calibration_vector, slidarc._r_X_l, gmap);
-      }
+      plotFloorAndWall2D(colored_bg.clone(), calibration_vector, slidarc._r_X_l, gmap, slanted_map_after);
 #if defined(__linux__)
       pollPolyscopeViewer();
       if (plotting_enabled || polyscope_process > 0)
@@ -2252,6 +2326,7 @@ int runCalibration(int argc, char **argv)
 #endif
         plotFloorAndWall3D(calibration_vector, slidarc._r_X_l, gmap);
 
+      selectMainUiMap(slanted_map_after);
       endReplay();
       const auto choice = waitForCalibrationChoice(zuppo, false);
       if (choice == CalibrationChoice::quit)

@@ -6,15 +6,11 @@ void collectLocalizationPoses(
     const std::vector<Frame> &all_framesH,
     DMapLocalizer &loc,
     Voxel &voxel,
-    const Canvas &background_image,
     std::vector<Eigen::Vector2f> &loc_history,
     const Zuppo &zuppo,
     std::map<uint64_t, Eigen::Isometry2f> &odom_buffer,
     const Eigen::Isometry2f &w_X_l0)
 {
-
-    Canvas loc_canvas;
-    background_image.copyTo(loc_canvas);
 
     Eigen::Isometry2f w_X_lh = w_X_l0;
 
@@ -33,7 +29,6 @@ void collectLocalizationPoses(
     bool is_timer_running = false;
     const size_t first_frame = 1 + static_cast<size_t>(FRAME_START_IDX);
     const size_t frame_count = all_framesH.size() > first_frame ? all_framesH.size() - first_frame : 0;
-
     for (size_t i = 1 + FRAME_START_IDX; i < all_framesH.size(); ++i)
     {
         updateLogProgress(LogProgressStage::collecting_localization, i - first_frame, frame_count);
@@ -71,7 +66,6 @@ void collectLocalizationPoses(
 
         w_X_lh = loc.X;
         odom_buffer[curr_frame.scan.timestamp] = w_X_lh;
-
         prev_frame = curr_frame;
         voxel._voxel_map.clear();
     }
@@ -83,7 +77,6 @@ void collectLocalizationPoses(
 std::vector<SCalibrationStep> collectSCalibrationSteps(
     const std::vector<Frame3D> &all_framesS,
     Voxel3D &voxel,
-    const Canvas &background_image,
     const Zuppo &zuppo,
     const std::map<uint64_t, Eigen::Isometry2f> &odom_buffer)
 {
@@ -99,8 +92,6 @@ std::vector<SCalibrationStep> collectSCalibrationSteps(
 
     std::vector<SCalibrationStep> calibration_vector;
 
-    Canvas back_image_temp;
-    background_image.copyTo(back_image_temp);
     const size_t first_frame = 1 + static_cast<size_t>(FRAME_START_IDX);
     const size_t frame_count = all_framesS.size() > first_frame ? all_framesS.size() - first_frame : 0;
 
